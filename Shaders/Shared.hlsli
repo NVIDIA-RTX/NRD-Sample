@@ -9,12 +9,16 @@
 #define NRD_MODE                            NORMAL // NRD sample recompilation required
 #define SIGMA_TRANSLUCENCY                  1
 
+// Compile time
+#define USE_SHARC_DEBUG                     0 // 1 - show cache, 2 - show grid
+#define USE_WHITE_FURNACE                   0 // energy conservation test
+#define USE_SHARC                           ( 1 && !USE_WHITE_FURNACE ) // affects importance sampling and history confidence
+#define USE_IMPORTANCE_SAMPLING             ( 1 && USE_SHARC )
+
 // Default = 1
-#define USE_IMPORTANCE_SAMPLING             1
 #define USE_SHARC_DITHERING                 1
 #define USE_TRANSLUCENCY                    1 // translucent foliage
 #define USE_MOVING_EMISSION_FIX             1 // fixes a dark tail, left by an animated emissive object
-#define USE_IS_FOR_ALL_BOUNCES              1 // slower, but better lighting for 2nd+ bounces
 #define USE_BLUE_NOISE_FOR_SHADOWS          ( 1 && !gRR && gDenoiserType != DENOISER_REFERENCE ) // a must have for SIGMA
 #define USE_SHARC_THIN_NORMAL_MERGING       1 // do not split SHARC voxels based on normals, merging works better on foliage and hair
 #define USE_GLASS_IN_OPAQUE_TRACING         1 // glass contibutes to opaque lighting ( affects surrounding objects )
@@ -29,15 +33,10 @@
 #define USE_ANOTHER_COBALT                  0 // another cobalt variant
 #define USE_PUDDLES                         0 // add puddles
 #define USE_RANDOMIZED_ROUGHNESS            0 // randomize roughness ( a common case in games )
-#define USE_STOCHASTIC_SAMPLING             0 // needed?
 #define USE_TAA_DEBUG                       0 // 1 - show weight
 #define USE_IS_VISIBILITY                   0 // extra visibility rays for specular and hair importance sampling
 #define USE_AO_FOR_LAST_BOUNCE              0 // apply a simple AO estimation to SHARC data for the last bounce
 #define USE_BLUE_NOISE_FOR_RADIANCE         ( 0 && !gRR && gDenoiserType != DENOISER_REFERENCE ) // helps to reduce residual boiling, but worsens IQ due to limited coverage of all possible directions
-
-// NRD sample recompile required
-#define USE_SHARC_DEBUG                     0 // 1 - show cache, 2 - show grid
-#define USE_WHITE_FURNACE                   0 // energy conservation test
 
 //=============================================================================================
 // CONSTANTS
@@ -75,22 +74,34 @@
 
 // Path tracing
 #define PT_THROUGHPUT_THRESHOLD             0.001
-#define PT_IMPORTANCE_SAMPLES_NUM           16
-#define PT_RESAMPLING_WEIGHT_MAX            8.0
+#define PT_IMPORTANCE_SAMPLES_NUM           16 // > 0
+#define PT_IMPORTANCE_DOWNSCALE             3 // againts SHARC dims
+#define PT_IMPORTANCE_HISTORY_SCALE         0.2 // scale for "gMaxAccumulatedFrameNum"
+#define PT_IMPORTANCE_SPATIAL_RADIUS        1 // > 0
+#define PT_IMPORTANCE_MIN_CONTRIBUTION      0.01 // normalized %
+#define PT_IMPORTANCE_LUMINANCE_FLOOR       0.01 // exposure-scaled linear HDR luminance
+#define PT_IMPORTANCE_HIGHLIGHT_START       0.5 // sRGB
+#define PT_IMPORTANCE_VARIANCE_THRESHOLD    64.0 // higher values require more noise to justify IS
+#define PT_RESAMPLING_WEIGHT_MAX            8.0 // > 1, higher values favor emissives more but can increase noise from other lighting
 #define PT_SPEC_LOBE_ENERGY                 0.95 // trimmed to 95%
 #define PT_SHADOW_RAY_OFFSET                0.25 // pixels
 #define PT_BOUNCE_RAY_OFFSET                0.25 // pixels
 #define PT_GLASS_RAY_OFFSET                 0.01 // pixels
-#define PT_GLASS_EXTINCTION                 1.0 // 1 / meters
+#define PT_GLASS_EXTINCTION                 1.0 // 1 / m
 #define PT_GLASS_DIRECT_BOUNCES_NUM         16
 #define PT_GLASS_INDIRECT_BOUNCES_NUM       8
 #define PT_PSR_BOUNCES_NUM                  ( USE_WHITE_FURNACE ? 0 : 2 )
 #define PT_EVIL_TWIN_LOBE_TOLERANCE         0.005 // normalized %
+#define PT_LEAF_TRANSLUCENCY                0.25
+#define PT_LEAF_THICKNESS                   0.001 // TODO: viewZ dependent?
+#define PT_STRAND_THICKNESS                 80e-6f // m
+#define PT_PREV_FRAME_HISTORY_SCALE         0.3 // normalized %
 
 // Spatial HAsh-based Radiance Cache ( SHARC )
 #define SHARC_CAPACITY                      ( 1 << 22 )
 #define SHARC_SCENE_SCALE                   45.0
 #define SHARC_DOWNSCALE                     5
+#define SHARC_IMPORTANCE_SAMPLES_NUM        ( USE_IMPORTANCE_SAMPLING ? 16 : 1 ) // > 0
 #define SHARC_STALE_FRAME_NUM_MIN           8 // default
 #define SHARC_SEPARATE_EMISSIVE             1
 #define SHARC_MATERIAL_DEMODULATION         1
@@ -98,10 +109,15 @@
 #define SHARC_RADIANCE_SCALE                100.0 // matches max emission intensity range ( must be > SUN_INTENSITY )
 #define SHARC_RESAMPLING_DEPTH_MIN          1
 #define SHARC_PROPAGATION_DEPTH             4 // new version use 2, it looks worse
-#define SHARC_ENABLE_RESPONSIVE_LIGHTING    0 // TODO: hook up
 
 // Blue noise
 #define BLUE_NOISE_SPATIAL_DIM              128 // see StaticTexture::ScramblingRanking
+
+// TAA
+#define TAA_HISTORY_SCALE                   0.5
+#define TAA_HISTORY_SHARPNESS               0.66 // sharper ( was 0.5 )
+#define TAA_SIGMA_SCALE                     2.0 // allow nano ghosting ( was 1.0 ) // TODO: can negatively affect moving shadows
+#define TAA_BLUR_FALLOFF                    0.2 // Gaussian exponent coefficient for the 5x5 filter
 
 // Other
 #define FP16_MAX                            65504.0
@@ -109,12 +125,6 @@
 #define LINEAR_BLOCK_SIZE                   256
 #define FP16_VIEWZ_SCALE                    0.125 // TODO: tuned for meters, needs to be scaled down for cm and mm
 #define MAX_MIP_LEVEL                       11.0
-#define LEAF_TRANSLUCENCY                   0.25
-#define LEAF_THICKNESS                      0.001 // TODO: viewZ dependent?
-#define STRAND_THICKNESS                    80e-6f
-#define TAA_HISTORY_SHARPNESS               0.66 // sharper ( was 0.5 )
-#define TAA_SIGMA_SCALE                     2.0 // allow nano ghosting ( was 1.0 ) // TODO: can negatively affect moving shadows
-#define TAA_BLUR_FALLOFF                    0.2 // Gaussian exponent coefficient for the 5x5 filter
 #define GARBAGE                             sqrt( -1.0 ) // sqrt( -1.0 ) or -log( 0.0 ) or 32768.0
 
 // Camera-attached material grid
@@ -213,8 +223,11 @@ NRI_RESOURCE( cbuffer, GlobalConstants, b, 0, SET_ROOT )
     float2 gInvSharcRenderSize;
     float2 gJitter;
     float2 gJitterPrev;
-    float gEmissionIntensityLights;
-    float gEmissionIntensityCubes;
+    float2 gImportanceUvScale;
+    float2 gEmissionIntensities;
+    float2 gEmissionIntensitiesPrev;
+    uint2 gSharcRenderSize;
+    uint2 gImportanceSize;
     float gSeparator;
     float gRoughnessOverride;
     float gMetalnessOverride;
@@ -222,7 +235,7 @@ NRI_RESOURCE( cbuffer, GlobalConstants, b, 0, SET_ROOT )
     float gTanSunAngularRadius;
     float gTanPixelAngularRadius;
     float gDebug;
-    float gPrevFrameConfidence;
+    float gUsePrevFrame;
     float gUnproject;
     float gAperture;
     float gFocalDistance;
@@ -234,7 +247,6 @@ NRI_RESOURCE( cbuffer, GlobalConstants, b, 0, SET_ROOT )
     float gOrthoMode;
     uint32_t gMaxAccumulatedFrameNum;
     uint32_t gDenoiserType;
-    uint32_t gDisableShadowsAndEnableImportanceSampling; // TODO: remove - modify GetSunIntensity to return 0 if sun is below horizon
     uint32_t gFrameIndex;
     uint32_t gForcedMaterial;
     uint32_t gUseNormalMap;
@@ -268,14 +280,30 @@ NRI_RESOURCE( cbuffer, GlobalConstants, b, 0, SET_ROOT )
 #include "NRD.hlsli"
 
 NRI_RESOURCE( SamplerState, gLinearMipmapLinearSampler, s, 0, SET_ROOT );
-NRI_RESOURCE( SamplerState, gLinearMipmapNearestSampler, s, 1, SET_ROOT );
-NRI_RESOURCE( SamplerState, gNearestMipmapNearestSampler, s, 2, SET_ROOT );
-NRI_RESOURCE( SamplerState, gLinearClamp, s, 3, SET_ROOT );
-NRI_RESOURCE( SamplerState, gNearestClamp, s, 4, SET_ROOT );
+NRI_RESOURCE( SamplerState, gLinearClamp, s, 1, SET_ROOT );
+NRI_RESOURCE( SamplerState, gNearestClamp, s, 2, SET_ROOT );
 
 //=============================================================================================
 // MISC
 //=============================================================================================
+
+float GetHistoryWeight( float scale )
+{
+    float n = gMaxAccumulatedFrameNum * scale;
+    return n / ( 1.0 + n );
+}
+
+float4 EncodeImportanceMoments( float4 moments )
+{
+    float4 encoded = log2( 1.0 + max( moments, 0.0 ) );
+    encoded.xz -= float2( moments.xz < 0.0 ); // negative m1 marks an unavailable lobe
+    return encoded;
+}
+
+float4 DecodeImportanceMoments( float4 moments )
+{
+    return max( exp2( moments ) - 1.0, 0.0 );
+}
 
 float3 ApplyTonemap( float3 Lsum )
 {

@@ -66,13 +66,13 @@ float4 TraceTransparent( TraceTransparentDesc desc, out GlassMotion glassMotion 
 
         // L2 cache - SHARC
         bool isSharcAllowed = Rng::Hash::GetFloat( ) > Lcached.w;
+        isSharcAllowed &= USE_SHARC;
 
         if( isSharcAllowed )
         {
             SharcParameters sharcParams = GetSharcParameters( );
             float voxelSize = GetSharcVoxelSize( geometryProps.X, sharcParams.hashGridParameters );
-            float jitterAmount = USE_SHARC_DITHERING * float( USE_SHARC_DEBUG == 0 );
-            float3 jitter = GetSharcJitter( geometryProps.N, voxelSize, jitterAmount );
+            float3 jitter = GetSharcJitter( geometryProps.N, voxelSize, USE_SHARC_DITHERING );
 
             float3 sharcRadiance = 0;
             bool isFound = TryGetSharcRadiance( sharcParams, geometryProps, materialProps, jitter, sharcRadiance );

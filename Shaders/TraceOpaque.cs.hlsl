@@ -6,6 +6,7 @@
 // Inputs
 NRI_RESOURCE( Texture2D<float3>, gIn_PrevComposedDiff, t, 0, SET_OTHER );
 NRI_RESOURCE( Texture2D<float4>, gIn_PrevComposedSpec_PrevViewZ, t, 1, SET_OTHER );
+NRI_RESOURCE( Texture2D<float2>, gIn_Importance, t, 2, SET_OTHER );
 
 // Outputs
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Mv, u, 0, SET_OTHER );
@@ -116,6 +117,9 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
     payload.throughput = 1.0 - Lpsr.w;
     payload.eta = BRDF::IOR::Air / BRDF::IOR::Glass;
 
+    float2 importanceUv = ( pixelPos + 0.5 ) * gInvRectSize * gImportanceUvScale;
+    float2 importance = USE_IMPORTANCE_SAMPLING ? gIn_Importance.SampleLevel( gLinearClamp, importanceUv, 0 ) : 0.0;
+
     [loop]
     for( uint bounce = 1; bounce <= gBounceNum && !geometryProps.IsMiss( ); bounce++ )
     {
@@ -145,9 +149,11 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
             payload.throughput /= isDiffuse ? diffuseProbability : ( 1.0 - diffuseProbability );
 
             // Importance sampling
-            uint sampleMaxNum = GetImportanceSampleNum( materialProps.roughness, isDiffuse, bounce == 1 );
+            float lobeImportance = ( bounce == 1 || geometryProps.Has( FLAG_HAIR ) ) ? ( isDiffuse ? importance.x : importance.y ) : 0.0;
+            uint sampleMaxNum = GetImportanceSampleNum( materialProps.roughness, isDiffuse, lobeImportance, PT_IMPORTANCE_SAMPLES_NUM );
 
-            float3 ray = GenerateRayAndUpdateThroughput( geometryProps, materialProps, payload.throughput, sampleMaxNum, isDiffuse, pixelPos, bounce, GR_HAIR | GR_ALLOW_BN  );
+            float resamplingWeight;
+            float3 ray = GenerateRayAndUpdateThroughput( geometryProps, materialProps, payload.throughput, sampleMaxNum, isDiffuse, pixelPos, bounce, GR_HAIR | GR_ALLOW_BN, resamplingWeight );
 
             // Special case for primary surface ( 1st bounce starts here )
             if( bounce == 1 )
@@ -162,7 +168,7 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
                 #endif
             }
 
-            // Abort tracing if the current bounce contribution is low
+            // Prefer a small biased cutoff to roulette's extra variance in denoiser inputs
             if( PT_THROUGHPUT_THRESHOLD != 0.0 && Color::Luminance( payload.throughput ) < PT_THROUGHPUT_THRESHOLD )
                 break;
 
@@ -213,7 +219,7 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
                 bool isSharcAllowed = !geometryProps.Has( FLAG_HAIR ); // ignore if the hit is hair // TODO: if hair don't allow if hitT is too short
                 isSharcAllowed &= Rng::Hash::GetFloat( ) > Lcached.w; // is needed?
                 isSharcAllowed &= Rng::Hash::GetFloat( ) < ( bounce == gBounceNum ? 1.0 : footprintNorm ); // is voxel size acceptable?
-                isSharcAllowed &= !USE_WHITE_FURNACE;
+                isSharcAllowed &= USE_SHARC;
 
                 if( isSharcAllowed )
                 {
@@ -226,10 +232,8 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
                     if( isFound )
                     {
                         // Apply occlusion estimation for the last bounce
-                    #if( USE_AO_FOR_LAST_BOUNCE == 1 )
-                        if( bounce == gBounceNum )
+                        if( USE_AO_FOR_LAST_BOUNCE && bounce == gBounceNum )
                             sharcRadiance *= Math::Sqrt01( geometryProps.hitT / voxelSize );
-                    #endif
 
                         Lcached = float4( sharcRadiance, 1.0 );
                     }
@@ -426,7 +430,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
             float3 n = normalize( cross( geometryProps0.T.xyz, B ) );
 
             float pixelSize = gUnproject * lerp( abs( viewZ ), 1.0, abs( gOrthoMode ) );
-            float f = NRD_GetNormalizedStrandThickness( STRAND_THICKNESS / gUnitToMetersMultiplier, pixelSize );
+            float f = NRD_GetNormalizedStrandThickness( PT_STRAND_THICKNESS / gUnitToMetersMultiplier, pixelSize );
             f = lerp( 0.0, 0.25, f );
 
             N = normalize( lerp( n, N, f ) );
@@ -477,7 +481,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
         float3 Xoffset = GetXoffset( Xshadow, sunDirection, PT_SHADOW_RAY_OFFSET );
         float2 mipAndCone = GetConeAngleFromAngularRadius( geometryProps0.mip, gTanSunAngularRadius );
 
-        float shadowTranslucency = ( Color::Luminance( Ldirect ) != 0.0 && !gDisableShadowsAndEnableImportanceSampling ) ? 1.0 : 0.0;
+        float shadowTranslucency = ( Color::Luminance( Ldirect ) != 0.0 && gSunDirection.z > 0.0 ) ? 1.0 : 0.0;
         float shadowHitDist = 0.0;
 
         while( shadowTranslucency > 0.01 )

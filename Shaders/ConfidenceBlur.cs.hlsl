@@ -33,6 +33,9 @@ float2 GetGeometryWeightParams( float3 Nv, float3 Xv )
 [numthreads( 16, 16, 1 )]
 void main( uint2 pixelPos : SV_DispatchThreadID )
 {
+    if( any( pixelPos >= gSharcRenderSize ) )
+        return;
+
     float2 pixelUv = ( pixelPos + 0.5 ) * gInvSharcRenderSize;
 
     float4 data0 = gIn_Gradient[ pixelPos ];
@@ -99,7 +102,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
 
         // ( Optional ) dithering
         float dither = Sequence::Bayer4x4( pixelPos, gFrameIndex );
-        gradient += ( dither - 0.5 ) / float( gMaxAccumulatedFrameNum );
+        gradient += ( dither - 0.5 ) / float( gMaxAccumulatedFrameNum + 1 );
     }
 
     gOut_Gradient[ pixelPos ] = float4( saturate( gradient ), data0.yzw );

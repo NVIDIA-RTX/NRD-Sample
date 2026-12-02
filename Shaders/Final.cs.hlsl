@@ -14,7 +14,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
     float2 pixelUv = float2( pixelPos + 0.5 ) * gInvOutputSize;
 
     // Do not generate NANs for unused threads
-    if( pixelUv.x > 1.0 || pixelUv.y > 1.0 )
+    if( any( pixelUv > 1.0 ) )
         return;
 
     // Noisy input
