@@ -5,6 +5,7 @@
 NRI_RESOURCE( Texture2D<float4>, gIn_PostAA, t, 0, SET_OTHER );
 NRI_RESOURCE( Texture2D<float4>, gIn_PreAA, t, 1, SET_OTHER );
 NRI_RESOURCE( Texture2D<float4>, gIn_Validation, t, 2, SET_OTHER );
+NRI_RESOURCE( Texture2D<float2>, gIn_Importance, t, 3, SET_OTHER );
 
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float3>, gOut_Final, u, 0, SET_OTHER );
 
@@ -14,7 +15,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
     float2 pixelUv = float2( pixelPos + 0.5 ) * gInvOutputSize;
 
     // Do not generate NANs for unused threads
-    if( pixelUv.x > 1.0 || pixelUv.y > 1.0 )
+    if( any( pixelUv > 1.0 ) )
         return;
 
     // Noisy input
@@ -31,14 +32,25 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
     // Debug
     if( gOnScreen != SHOW_FINAL )
     {
-        uint2 debugPixelPos = uint2( pixelUv * gRectSize );
-        float4 debug = gInOut_Debug[ debugPixelPos ];
-        result = debug.xyz / max( debug.w, 1.0 ); // specular mip views accumulate multiple paths
+        if( gOnScreen == SHOW_IS_DIFFUSE_IMPORTANCE || gOnScreen == SHOW_IS_SPECULAR_IMPORTANCE )
+        {
+            float2 importance = USE_IMPORTANCE_SAMPLING ? gIn_Importance.SampleLevel( gLinearClamp, pixelUv * gImportanceUvScale, 0 ) : 0.0;
+            float lobeImportance = gOnScreen == SHOW_IS_DIFFUSE_IMPORTANCE ? importance.x : importance.y;
 
-        if( gOnScreen <= SHOW_DENOISED_SPECULAR )
-            result = ApplyTonemap( result * gExposure );
-        else if( gOnScreen != SHOW_BASE_COLOR )
-            result = Color::FromSrgb( result ); // for LDR stuff
+            result = lerp( Color::Luminance( result ), Color::ColorizeZucconi( lobeImportance ), lobeImportance );
+        }
+        else
+        {
+            uint2 debugPixelPos = uint2( pixelUv * gRectSize );
+            float4 debug = gInOut_Debug[ debugPixelPos ];
+
+            result = debug.xyz / max( debug.w, 1.0 ); // specular mip views accumulate multiple paths
+
+            if( gOnScreen <= SHOW_DENOISED_SPECULAR )
+                result = ApplyTonemap( result * gExposure );
+            else if( gOnScreen != SHOW_BASE_COLOR )
+                result = Color::FromSrgb( result ); // for LDR stuff
+        }
     }
 
     // Dithering

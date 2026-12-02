@@ -149,24 +149,24 @@ void main( int2 threadPos : SV_GroupThreadID, int2 pixelPos : SV_DispatchThreadI
     history.xyz = max( history.xyz, 0.0 ); // yes, not "saturate"
 
     // Update mix rate
-    float mixRate = saturate( history.w );
-    mixRate /= 1.0 + mixRate;
+    float mixRate = 1.0 / ( 2.0 - saturate( history.w ) );
 
     // Disocclusion #1
     bool isInScreen = all( saturate( pixelUvPrev ) == pixelUvPrev );
-    mixRate = !isInScreen ? 1.0 : mixRate;
+    mixRate = isInScreen ? mixRate : 0.0;
 
     // Disocclusion #2
     float3 clampedHistory = Color::ClampAabb( m1, sigma, history.xyz );
     float3 delta = Color::RgbToYCoCg( history.xyz - clampedHistory ) / gHdrScale;
     float error = length( delta * float3( 1.0, 0.5, 0.5 ) );
     float response = saturate( ( error - 0.01 ) * 4.0 );
-    mixRate = max( mixRate, response );
+    mixRate = min( mixRate, 1.0 - response );
 
     // TODO: anti-flickering, compatible with "mixRate"?
 
     // Final mix
-    float3 result = lerp( clampedHistory, input, max( mixRate, gTAA ) );
+    float historyWeight = gTAA * GetHistoryWeight( TAA_HISTORY_SCALE );
+    float3 result = lerp( input, clampedHistory, min( mixRate, historyWeight ) );
 
     // Output
     gOut_Result[ pixelPos ] = float4( result, mixRate );

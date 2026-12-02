@@ -11,13 +11,14 @@ NRI_RESOURCE( Texture2D<float4>, gIn_PrevGradient, t, 0, SET_OTHER );
 // Outputs
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_CurrGradient, u, 0, SET_OTHER );
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Gradient, u, 1, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Moments, u, 2, SET_OTHER );
 
 // Compile-time constants
 #define CURR 0
 #define PREV 1
 #define FULL 2
 
-float4 Trace( uint2 pixelPos, compiletime int mode )
+float4 Trace( uint2 pixelPos, compiletime int mode, inout float4 moments )
 {
     // Sample position
     /*
@@ -58,7 +59,7 @@ float4 Trace( uint2 pixelPos, compiletime int mode )
         uint flags = bounce == DELTA_BOUNCES_NUM ? FLAG_NON_TRANSPARENT : GEOMETRY_ALL;
 
         geometryProps = CastRay( Xoffset, ray, 0.0, INF, mip, gWorldTlas, flags );
-        MaterialProps materialProps = GetMaterialProps( geometryProps );
+        MaterialProps materialProps = GetMaterialProps( geometryProps, mode == PREV );
 
         bool isGlass = geometryProps.Has( FLAG_TRANSPARENT );
         bool isDelta = IsDelta( materialProps );
@@ -93,7 +94,7 @@ float4 Trace( uint2 pixelPos, compiletime int mode )
     SharcInit( sharcState );
 
     // Primary
-    MaterialProps materialProps = GetMaterialProps( geometryProps );
+    MaterialProps materialProps = GetMaterialProps( geometryProps, mode == PREV );
 
     float3 materialDemodulation0 = GetMaterialFactor( geometryProps, materialProps );
     float pathThroughput = 1.0; // materials maybe demodulated via "1.0 / Color::Luminance( materialDemodulation0 )", but it will require adjustments in other places...
@@ -105,9 +106,28 @@ float4 Trace( uint2 pixelPos, compiletime int mode )
     gradientData.yz = Packing::EncodeUnitVector( Geometry::RotateVector( gWorldToViewPrev, geometryProps.N ) );
     gradientData.w = Geometry::AffineTransform( gWorldToViewPrev, geometryProps.X ).z * FP16_VIEWZ_SCALE;
 
+    float emissionScale = 0.0;
     if( mode != PREV )
     {
         SharcHitData sharcHitData = GetSharcHitData( geometryProps, materialProps, materialDemodulation0 );
+
+        if( USE_IMPORTANCE_SAMPLING && mode == FULL )
+        {
+            float3 originRadiance = L + materialProps.Lemi;
+
+            float3 cachedRadiance;
+            if( SharcGetCachedRadiance( sharcParams, sharcHitData, cachedRadiance, false ) )
+                originRadiance = cachedRadiance;
+
+            float originLuminance = max( Color::Luminance( originRadiance ), PT_IMPORTANCE_LUMINANCE_FLOOR / gExposure );
+            emissionScale = 1.0 / originLuminance;
+
+            // Reduce importance in overexposed areas
+            float3 display = saturate( Color::HdrToLinear_Uncharted( originRadiance * gExposure ) );
+            float brightness = Color::ToSrgb( Color::Luminance( display ) ).x;
+            float visibility = Math::SmoothStep( 1.0, PT_IMPORTANCE_HIGHLIGHT_START, brightness );
+            emissionScale *= visibility;
+        }
 
         SharcSetThroughput( sharcState, 1.0 );
         SharcUpdateHit( sharcParams, sharcState, sharcHitData, L, 1.0 ); // 0 bounce => no cache resampling => always returns "true"
@@ -124,18 +144,27 @@ float4 Trace( uint2 pixelPos, compiletime int mode )
         //=============================================================================================================================================================
 
         bool isStaticAtOrigin = false;
+        bool isDiffuse = false;
+        float secondMomentWeight = 1.0; // estimate pre-IS lobe variance while keeping SHARC's IS benefits
+        float3 throughput = 0;
         {
             // Estimate diffuse probability
             float diffuseProbability = GetClampedDiffuseProbability( geometryProps, materialProps );
 
+            if( USE_IMPORTANCE_SAMPLING && mode == FULL && bounceNum == BOUNCES_NUM )
+                moments.xz = -float2( diffuseProbability == 0.0, diffuseProbability == 1.0 );
+
             // Diffuse or specular?
-            bool isDiffuse = Rng::Hash::GetFloat( ) < diffuseProbability;
-            float3 throughput = 1.0 / ( isDiffuse ? diffuseProbability : ( 1.0 - diffuseProbability ) );
+            isDiffuse = Rng::Hash::GetFloat( ) < diffuseProbability;
+            float lobeProbability = isDiffuse ? diffuseProbability : ( 1.0 - diffuseProbability );
+            throughput = 1.0 / lobeProbability;
 
             // Importance sampling
-            uint sampleMaxNum = GetImportanceSampleNum( materialProps.roughness, isDiffuse, bounceNum == BOUNCES_NUM );
+            uint sampleMaxNum = GetImportanceSampleNum( materialProps.roughness, isDiffuse, 1.0, SHARC_IMPORTANCE_SAMPLES_NUM );
 
-            float3 ray = GenerateRayAndUpdateThroughput( geometryProps, materialProps, throughput, sampleMaxNum, isDiffuse, 0, 0, 0, 0 );
+            float resamplingWeight;
+            float3 ray = GenerateRayAndUpdateThroughput( geometryProps, materialProps, throughput, sampleMaxNum, isDiffuse, 0, 0, 0, mode == PREV ? GR_PREV_EMISSION : 0, resamplingWeight );
+            secondMomentWeight = lobeProbability / resamplingWeight;
 
             pathThroughput *= Color::Luminance( throughput );
 
@@ -152,7 +181,18 @@ float4 Trace( uint2 pixelPos, compiletime int mode )
             float2 mipAndCone = GetConeAngleFromRoughness( geometryProps.mip, isDiffuse ? 1.0 : materialProps.roughness );
             geometryProps = CastRay( GetXoffset( geometryProps.X, geometryProps.N ), ray, 0.0, INF, mipAndCone, gWorldTlas, FLAG_NON_TRANSPARENT );
 
-            materialProps = GetMaterialProps( geometryProps );
+            materialProps = GetMaterialProps( geometryProps ); // current lighting for gradients
+        }
+
+        if( USE_IMPORTANCE_SAMPLING && mode == FULL && bounceNum == BOUNCES_NUM && pathThroughput != 0.0 && !geometryProps.IsMiss( ) && any( materialProps.Lemi != 0.0 ) )
+        {
+            float relativeEmission = Color::Luminance( throughput * materialProps.Lemi ) * emissionScale;
+            float2 m = float2( relativeEmission, relativeEmission * relativeEmission * secondMomentWeight ); // cancel the extra sampling weight introduced by squaring throughput
+
+            if( isDiffuse )
+                moments.xy += m;
+            else
+                moments.zw += m;
         }
 
         // Update
@@ -208,20 +248,27 @@ float4 Trace( uint2 pixelPos, compiletime int mode )
 [numthreads( 16, 16, 1 )]
 void main( uint2 pixelPos : SV_DispatchThreadID )
 {
+    if( any( pixelPos >= gSharcRenderSize ) )
+        return;
+
     // Current gradient data
     Rng::Hash::Initialize( pixelPos, gFrameIndex );
 
-    float16_t4 gradientCurr = ( float16_t4 )Trace( pixelPos, CURR );
+    float4 moments = float4( -1.0, 0.0, -1.0, 0.0 );
+    float16_t4 gradientCurr = ( float16_t4 )Trace( pixelPos, CURR, moments );
     gOut_CurrGradient[ pixelPos ] = gradientCurr; // will be "gIn_PrevGradient" in the next frame
 
-    // ( Optional ) "Reach" potentially new areas visible through glass
-    Trace( pixelPos, FULL );
+    // Update the cache and collect IS moments beyond mirrors and glass
+    Trace( pixelPos, FULL, moments );
+
+    if( USE_IMPORTANCE_SAMPLING )
+        gOut_Moments[ pixelPos ] = EncodeImportanceMoments( moments );
 
     // Previous gradient data
     // It's important to use FP16 for calculations to avoid imprecision issues, because "stored" data comes from an FP16 texture
     Rng::Hash::Initialize( pixelPos, gFrameIndex - 1 );
 
-    float16_t4 prevGradient = ( float16_t4 )Trace( pixelPos, PREV ); // no SHARC update
+    float16_t4 prevGradient = ( float16_t4 )Trace( pixelPos, PREV, moments ); // no SHARC update
     float16_t4 prevGradientStored = ( float16_t4 )gIn_PrevGradient[ pixelPos ];
 
     // Irradiance gradient: it includes materials, i.e can be normalized to the blurred final HDR image

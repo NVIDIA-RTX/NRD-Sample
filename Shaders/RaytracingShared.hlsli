@@ -15,14 +15,6 @@ NRI_RESOURCE( RWStructuredBuffer<uint64_t>, gInOut_SharcHashEntriesBuffer, u, 0,
 NRI_RESOURCE( RWStructuredBuffer<SharcAccumulationData>, gInOut_SharcAccumulated, u, 1, SET_GLOBAL );
 NRI_RESOURCE( RWStructuredBuffer<SharcPackedData>, gInOut_SharcResolved, u, 2, SET_GLOBAL );
 
-#if( USE_STOCHASTIC_SAMPLING == 1 )
-    #define TEX_SAMPLER gNearestMipmapNearestSampler
-#else
-    #define TEX_SAMPLER gLinearMipmapLinearSampler
-#endif
-
-#define SAMPLE( coords ) SampleLevel( TEX_SAMPLER, coords.xy, coords.z )
-
 #if( RTXCR_INTEGRATION == 1 )
 
 #include "HairFarFieldBCSDF.hlsli"
@@ -111,16 +103,9 @@ RTXCR_HairMaterialInteractionBcsdf Hair_GetMaterial( )
     // Material
     hairMaterialData.longitudinalRoughness = gHairBetas.x;
     hairMaterialData.cuticleAngleInDegrees = 3.0;
-#if 1
     hairMaterialData.baseColor = gHairBaseColor.xyz;
     hairMaterialData.azimuthalRoughness = gHairBetas.y;
     hairMaterialData.absorptionModel = RTXCR_HairAbsorptionModel_Color;
-#else
-    // Melanin? No, thanks. In any case "baseColor" is needed for SHARC and material de-modulation
-    hairMaterialData.melanin = 1.0;
-    hairMaterialData.melaninRedness = 0.2;
-    hairMaterialData.absorptionModel = RTXCR_HairAbsorptionModel_Physics;
-#endif
 
     // Misc
     hairMaterialData.ior = 1.4;
@@ -167,16 +152,6 @@ struct MaterialProps
     float curvature;
 };
 
-float2 STF_Bilinear( float2 uv, float2 texSize )
-{
-    Filtering::Bilinear f = Filtering::GetBilinearFilter( uv, texSize );
-
-    float2 rnd = Rng::Hash::GetFloat2( );
-    f.origin += step( rnd, f.weights );
-
-    return f.origin / texSize;
-}
-
 float3 GetSamplingCoords( uint textureIndex, float2 uv, float mip, int mode )
 {
     float2 texSize;
@@ -194,21 +169,10 @@ float3 GetSamplingCoords( uint textureIndex, float2 uv, float mip, int mode )
         mip += gMipBias * ( mode == MIP_LESS_SHARP ? 0.5 : 1.0 );
     mip = clamp( mip, 0.0, mipNum - 1.0 );
 
-    #if( USE_STOCHASTIC_SAMPLING == 1 )
-        mip = floor( mip ) + step( Rng::Hash::GetFloat( ), frac( mip ) );
-    #endif
-
-    texSize *= exp2( -mip );
-
-    // Uv coordinates
-    #if( USE_STOCHASTIC_SAMPLING == 1 )
-        uv = STF_Bilinear( uv, texSize );
-    #endif
-
     return float3( uv, mip );
 }
 
-MaterialProps GetMaterialProps( GeometryProps geometryProps )
+MaterialProps GetMaterialProps( GeometryProps geometryProps, compiletime bool usePrevEmission = false )
 {
     MaterialProps props = ( MaterialProps )0;
 
@@ -245,20 +209,20 @@ MaterialProps GetMaterialProps( GeometryProps geometryProps )
 
     // Base color
     float3 coords = GetSamplingCoords( baseTexture, geometryProps.uv, geometryProps.mip, MIP_SHARP );
-    float4 color = gIn_Textures[ NonUniformResourceIndex( baseTexture ) ].SAMPLE( coords );
+    float4 color = gIn_Textures[ NonUniformResourceIndex( baseTexture ) ].SampleLevel( gLinearMipmapLinearSampler, coords.xy, coords.z );
     color.xyz *= instanceData.baseColorAndMetalnessScale.xyz;
     color.xyz *= geometryProps.Has( FLAG_TRANSPARENT ) ? 1.0 : Math::PositiveRcp( color.w ); // Correct handling of BC1 with pre-multiplied alpha
     float3 baseColor = saturate( color.xyz );
 
     // Roughness and metalness
     coords = GetSamplingCoords( baseTexture + 1, geometryProps.uv, geometryProps.mip, MIP_SHARP );
-    float3 materialProps = gIn_Textures[ NonUniformResourceIndex( baseTexture + 1 ) ].SAMPLE( coords ).xyz;
+    float3 materialProps = gIn_Textures[ NonUniformResourceIndex( baseTexture + 1 ) ].SampleLevel( gLinearMipmapLinearSampler, coords.xy, coords.z ).xyz;
     float roughness = saturate( materialProps.y * instanceData.emissionAndRoughnessScale.w );
     float metalness = saturate( materialProps.z * instanceData.baseColorAndMetalnessScale.w );
 
     // Normal
     coords = GetSamplingCoords( baseTexture + 2, geometryProps.uv * instanceData.normalUvScale, geometryProps.mip, MIP_LESS_SHARP );
-    float2 packedNormal = gIn_Textures[ NonUniformResourceIndex( baseTexture + 2 ) ].SAMPLE( coords ).xy;
+    float2 packedNormal = gIn_Textures[ NonUniformResourceIndex( baseTexture + 2 ) ].SampleLevel( gLinearMipmapLinearSampler, coords.xy, coords.z ).xy;
     float3 N = gUseNormalMap ? Geometry::TransformLocalNormal( packedNormal, geometryProps.T, geometryProps.N ) : geometryProps.N;
     float3 T = geometryProps.T.xyz;
 
@@ -274,7 +238,7 @@ MaterialProps GetMaterialProps( GeometryProps geometryProps )
     float3 Lemi = 0.0;
 #if( USE_WHITE_FURNACE == 0 )
     coords = GetSamplingCoords( baseTexture + 3, geometryProps.uv, geometryProps.mip, MIP_VISIBILITY );
-    Lemi = gIn_Textures[ NonUniformResourceIndex( baseTexture + 3 ) ].SAMPLE( coords ).xyz;
+    Lemi = gIn_Textures[ NonUniformResourceIndex( baseTexture + 3 ) ].SampleLevel( gLinearMipmapLinearSampler, coords.xy, coords.z ).xyz;
     Lemi *= instanceData.emissionAndRoughnessScale.xyz;
     Lemi *= ( baseColor + 0.01 ) / ( max( baseColor, max( baseColor, baseColor ) ) + 0.01 );
 
@@ -282,12 +246,12 @@ MaterialProps GetMaterialProps( GeometryProps geometryProps )
     if( geometryProps.Has( FLAG_FORCED_EMISSION ) )
     {
         Lemi = geometryProps.GetForcedEmissionColor( );
-        Lemi *= gEmissionIntensityCubes;
+        Lemi *= usePrevEmission ? gEmissionIntensitiesPrev.y : gEmissionIntensities.y;
 
         baseColor = 0.0;
     }
     else
-        Lemi *= gEmissionIntensityLights;
+        Lemi *= usePrevEmission ? gEmissionIntensitiesPrev.x : gEmissionIntensities.x;
 #endif
 
     // Material overrides
@@ -581,7 +545,7 @@ float2 GetConeAngleFromRoughness( float mip, float roughness )
         /* Alpha test */ \
         uint baseTexture = ( instanceData.textureOffsetAndFlags & NON_FLAG_MASK ) + 0; \
         float3 coords = GetSamplingCoords( baseTexture, uv, mip, MIP_VISIBILITY ); \
-        float alpha = gIn_Textures[ baseTexture ].SAMPLE( coords ).w; \
+        float alpha = gIn_Textures[ baseTexture ].SampleLevel( gLinearMipmapLinearSampler, coords.xy, coords.z ).w; \
         \
         if( alpha > 0.5 ) \
             rayQuery.CommitNonOpaqueTriangleHit( ); \
@@ -621,7 +585,7 @@ float CastVisibilityRay_ClosestHit( float3 origin, float3 direction, float Tmin,
     return rayQuery.CommittedStatus( ) == COMMITTED_NOTHING ? INF : rayQuery.CommittedRayT( );
 }
 
-float2 CastLightRay_AnyHit( float3 origin, float3 direction, float Tmin, float Tmax, float2 mipAndCone, RaytracingAccelerationStructure accelerationStructure, uint instanceInclusionMask )
+float2 CastLightRay_AnyHit( float3 origin, float3 direction, float Tmin, float Tmax, float2 mipAndCone, RaytracingAccelerationStructure accelerationStructure, uint instanceInclusionMask, float2 emissionIntensities )
 {
     RayDesc rayDesc;
     rayDesc.Origin = origin;
@@ -647,7 +611,7 @@ float2 CastLightRay_AnyHit( float3 origin, float3 direction, float Tmin, float T
         InstanceData instanceData = gIn_InstanceData[ instanceIndex ];
 
         bool isForcedEmission = ( instanceData.textureOffsetAndFlags & ( FLAG_FORCED_EMISSION << FLAG_FIRST_BIT ) ) != 0;
-        lightIntensity = isForcedEmission ? gEmissionIntensityCubes : gEmissionIntensityLights;
+        lightIntensity = isForcedEmission ? emissionIntensities.y : emissionIntensities.x;
     }
 
     return float2( lightDistance, lightIntensity );
@@ -922,25 +886,15 @@ float2 GetBlueNoise( uint2 pixelPos, Texture2D<uint3> gIn_ScramblingRankingSpp, 
     uint2 B = gIn_Sobol[ uint2( ( blueIndex ^ A.z ) & 255, 0 ) ].xy;
     float2 blue = ( float2( B ^ A.xy ) + 0.5 ) / 256.0;
 
-    /*
-    // Jitter "blue" with "white"
-    // This works, but ruins blue noise properties
-    float2 white = Rng::Hash::GetFloat2( );
-    float amp = rsqrt( float( spp ) );
-    blue += ( white - 0.5 ) * amp;
-    blue = frac( blue );
-    */
-
     return blue;
 }
 
-uint GetImportanceSampleNum( float roughness, bool isDiffuse, bool isFirstBounce )
+uint GetImportanceSampleNum( float roughness, bool isDiffuse, float importance, uint sampleMaxNum )
 {
-    uint sampleMaxNum = 0;
-    if( gDisableShadowsAndEnableImportanceSampling && ( USE_IS_FOR_ALL_BOUNCES || isFirstBounce ) )
-        sampleMaxNum = PT_IMPORTANCE_SAMPLES_NUM * ( isDiffuse ? 1.0 : GetSpecMagicCurve( roughness ) );
+    float sampleNum = ( sampleMaxNum - 1 ) * importance;
+    sampleNum *= isDiffuse ? 1.0 : GetSpecMagicCurve( roughness );
 
-    return max( sampleMaxNum, 1 );
+    return 1 + uint( sampleNum + 0.5 );
 }
 
 // Cancel D using the bounded VNDF v3 reflection PDF
@@ -982,11 +936,13 @@ float3 GetSpecularSamplingNormal( float3 V, float3 N, float3 Ng )
 // Compile-time flags for "GenerateRayAndUpdateThroughput"
 #define GR_HAIR 0x1
 #define GR_ALLOW_BN 0x2
+#define GR_PREV_EMISSION 0x4
 
-float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout MaterialProps materialProps, inout float3 throughput, uint sampleMaxNum, bool isDiffuse, uint2 pixelPos, uint pathIndex, uint bounceIndex, uint flags )
+float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout MaterialProps materialProps, inout float3 throughput, uint sampleMaxNum, bool isDiffuse, uint2 pixelPos, uint pathIndex, uint bounceIndex, uint flags, out float resamplingWeight )
 {
     bool isHair = RTXCR_INTEGRATION && ( flags & GR_HAIR ) != 0 && geometryProps.Has( FLAG_HAIR );
-    bool isTransmission = USE_TRANSLUCENCY && geometryProps.Has( FLAG_LEAF ) && isDiffuse && Rng::Hash::GetFloat( ) < LEAF_TRANSLUCENCY; // white noise is fine here
+    bool isTransmission = USE_TRANSLUCENCY && geometryProps.Has( FLAG_LEAF ) && isDiffuse && Rng::Hash::GetFloat( ) < PT_LEAF_TRANSLUCENCY; // white noise is fine here
+    bool useBlueNoise = ( flags & GR_ALLOW_BN ) != 0 && USE_BLUE_NOISE_FOR_RADIANCE;
 
     if( !isHair && !isDiffuse )
         materialProps.N = GetSpecularSamplingNormal( geometryProps.V, materialProps.N, geometryProps.N );
@@ -996,7 +952,7 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
 
     // Get blue noise base
     float2 blueBase = 0;
-    if( ( flags & GR_ALLOW_BN ) != 0 && USE_BLUE_NOISE_FOR_RADIANCE )
+    if( useBlueNoise )
     {
         uint frameIndex = ( gTracingMode == RESOLUTION_HALF ) ? ( gFrameIndex >> 1 ) : gFrameIndex;
 
@@ -1012,28 +968,22 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
     }
 
     // Importance sampling
-    bool useImportanceSampling = gDisableShadowsAndEnableImportanceSampling && sampleMaxNum != 1;
-    float2 mipAndCone = 0;
-    float3 Xoffset = 0;
-
-    if( useImportanceSampling )
-    {
-        mipAndCone = GetConeAngleFromRoughness( geometryProps.mip, isDiffuse ? 1.0 : materialProps.roughness );
-        Xoffset = isTransmission ? ( geometryProps.X - LEAF_THICKNESS * geometryProps.N ) : GetXoffset( geometryProps.X, geometryProps.N );
-    }
+    float2 mipAndCone = GetConeAngleFromRoughness( geometryProps.mip, isDiffuse ? 1.0 : materialProps.roughness );
+    float3 Xoffset = isTransmission ? ( geometryProps.X - PT_LEAF_THICKNESS * geometryProps.N ) : GetXoffset( geometryProps.X, geometryProps.N );
 
     float3 rayLocal = 0;
     float sumIntensity = 0.0;
     float chosenIntensity = 1.0; // overwritten by the first weighted candidate
 
     // Find the maximum intensity among the lights the query can hit ( all lights or just nearby ones )
-    float baseIntensity = max( gEmissionIntensityLights, gEmissionIntensityCubes ) / ( PT_RESAMPLING_WEIGHT_MAX - 1.0 ); // keep non-light candidates selectable
+    float2 emissionIntensities = ( ( flags & GR_PREV_EMISSION ) != 0 ) ? gEmissionIntensitiesPrev : gEmissionIntensities;
+    float baseIntensity = max( emissionIntensities.x, emissionIntensities.y ) / ( PT_RESAMPLING_WEIGHT_MAX - 1.0 ); // keep non-light candidates selectable
 
     for( uint sampleIndex = 0; sampleIndex < sampleMaxNum; sampleIndex++ )
     {
         // Get random
         float2 rnd = Rng::Hash::GetFloat2( );
-        if( ( flags & GR_ALLOW_BN ) != 0 && USE_BLUE_NOISE_FOR_RADIANCE )
+        if( useBlueNoise )
             rnd = frac( blueBase + Sequence::Halton2D( sampleIndex ) ); // "Weyl2D" works worse...
 
         // Generate a ray in local space
@@ -1063,7 +1013,7 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
 
         // If IS enabled, check the candidate in LightBVH
         float lightIntensity = 0.0;
-        if( useImportanceSampling )
+        if( sampleMaxNum > 1 )
         {
             float3 candidateRay = Geometry::RotateVectorInverse( mLocalBasis, candidateRayLocal );
 
@@ -1071,17 +1021,15 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
             if( isTransmission )
                 candidateRay = -candidateRay;
 
-            float2 lightProps = CastLightRay_AnyHit( Xoffset, candidateRay, 0.0, INF, mipAndCone, gLightTlas, FLAG_NON_TRANSPARENT );
+            float2 lightProps = CastLightRay_AnyHit( Xoffset, candidateRay, 0.0, INF, mipAndCone, gLightTlas, FLAG_NON_TRANSPARENT, emissionIntensities );
             lightIntensity = lightProps.y;
 
-        #if( USE_IS_VISIBILITY == 1 )
             // Refine specular and hair weights using visibility
-            if( lightIntensity != 0.0 && !isDiffuse )
+            if( USE_IS_VISIBILITY && lightIntensity != 0.0 && !isDiffuse )
             {
                 float distanceToOccluder = CastVisibilityRay_AnyHit( Xoffset, candidateRay, 0.0, lightProps.x, mipAndCone, gWorldTlas, FLAG_NON_TRANSPARENT );
                 lightIntensity *= distanceToOccluder >= lightProps.x;
             }
-        #endif
 
             lightIntensity += baseIntensity;
         }
@@ -1100,15 +1048,17 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
         }
     }
 
+    resamplingWeight = 1.0;
+
     // Normalize the reservoir selection, including the base weight for indirect lighting. With no weighted candidates, keep the original lobe sample and throughput
     if( sumIntensity != 0.0 )
     {
-        float multiplier = sumIntensity / ( chosenIntensity * sampleMaxNum );
+        resamplingWeight = sumIntensity / ( chosenIntensity * sampleMaxNum );
 
         // Guard rounding at the weight limit
-        multiplier = min( multiplier, PT_RESAMPLING_WEIGHT_MAX );
+        resamplingWeight = min( resamplingWeight, PT_RESAMPLING_WEIGHT_MAX );
 
-        throughput *= multiplier;
+        throughput *= resamplingWeight;
     }
 
     // Update throughput
@@ -1140,10 +1090,10 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
     if( isTransmission )
     {
         rayLocal = -rayLocal;
-        geometryProps.X -= LEAF_THICKNESS * geometryProps.N;
+        geometryProps.X -= PT_LEAF_THICKNESS * geometryProps.N;
 
         float Kdiff = 1.0 / Math::Pi( 1.0 ); // standard Lambert
-        Kdiff /= LEAF_TRANSLUCENCY;
+        Kdiff /= PT_LEAF_TRANSLUCENCY;
 
         // NoL is canceled by "Cosine" distribution
         throughput *= Math::Pow01( albedo, 1.2 ); // "greener" for foliage  because the chlorophyll absorbs other wavelengths more efficiently than it does during a surface reflection
@@ -1155,7 +1105,7 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
 
         float Kdiff = BRDF::DiffuseTerm_Burley( materialProps.roughness, NoL, NoV, VoH );
         if( geometryProps.Has( FLAG_LEAF ) )
-            Kdiff /= 1.0 - LEAF_TRANSLUCENCY;
+            Kdiff /= 1.0 - PT_LEAF_TRANSLUCENCY;
 
         // NoL is canceled by "Cosine" distribution
         throughput *= albedo;
@@ -1314,7 +1264,7 @@ float3 GetLighting( GeometryProps geometryProps, MaterialProps materialProps, co
     // Shadow
     const uint instanceInclusionMask = FLAG_NON_TRANSPARENT; // Default shadow rays must ignore transparency // TODO: what about translucency?
 
-    if( ( flags & SHADOW ) != 0 && Color::Luminance( lighting ) != 0 && !gDisableShadowsAndEnableImportanceSampling )
+    if( ( flags & SHADOW ) != 0 && gSunDirection.z > 0.0 && Color::Luminance( lighting ) != 0 )
     {
         float2 rnd = Rng::Hash::GetFloat2( );
         float3 sunDirection = SampleSunDirection( rnd );
@@ -1386,7 +1336,7 @@ float ReprojectIrradiance( bool isPrevFrame, bool isTransmission, Texture2D<floa
 
     // Add global confidence
     if( isPrevFrame )
-        weight *= gPrevFrameConfidence; // see C++ code for details
+        weight *= gUsePrevFrame * GetHistoryWeight( PT_PREV_FRAME_HISTORY_SCALE );
 
     // Read data
     Ldiff = texDiff.SampleLevel( gNearestClamp, uv * rescale, 0 );
