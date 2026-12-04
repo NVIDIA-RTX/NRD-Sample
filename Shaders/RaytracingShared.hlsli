@@ -393,6 +393,85 @@ float3 GetMaterialFactor( GeometryProps geometryProps, MaterialProps materialPro
 }
 
 //==========================================
+// SHARC
+//==========================================
+
+float3 GetGlobalPos( float3 X )
+{
+    return gCameraGlobalPos.xyz * gCameraGlobalPos.w + X;
+}
+
+SharcParameters GetSharcParameters( )
+{
+    SharcParameters sharcParams;
+    sharcParams.hashGridParameters.cameraPosition = gCameraGlobalPos.xyz;
+    sharcParams.hashGridParameters.sceneScale = SHARC_SCENE_SCALE;
+    sharcParams.hashGridParameters.logarithmBase = SHARC_GRID_LOGARITHM_BASE;
+    sharcParams.hashGridParameters.levelBias = SHARC_GRID_LEVEL_BIAS;
+    sharcParams.hashGridData.capacity = SHARC_CAPACITY;
+    sharcParams.hashGridData.hashEntriesBuffer = gInOut_SharcHashEntriesBuffer;
+    sharcParams.radianceScale = SHARC_RADIANCE_SCALE;
+    sharcParams.accumulationBuffer = gInOut_SharcAccumulated;
+    sharcParams.resolvedBuffer = gInOut_SharcResolved;
+
+    return sharcParams;
+}
+
+SharcHitData GetSharcHitData( GeometryProps geometryProps, MaterialProps materialProps, float3 materialDemodulation )
+{
+    SharcHitData sharcHitData;
+    sharcHitData.positionWorld = GetGlobalPos( geometryProps.X );
+    sharcHitData.materialDemodulation = materialDemodulation;
+    sharcHitData.normalWorld = ( geometryProps.Has( FLAG_LEAF | FLAG_HAIR ) && USE_SHARC_THIN_NORMAL_MERGING ) ? float3( 0, 0, 1 ) : geometryProps.N;
+    sharcHitData.emissive = materialProps.Lemi;
+
+    return sharcHitData;
+}
+
+SharcHitData GetSharcHitData( GeometryProps geometryProps, MaterialProps materialProps )
+{
+    return GetSharcHitData( geometryProps, materialProps, GetMaterialFactor( geometryProps, materialProps ) );
+}
+
+float GetSharcVoxelSize( float3 X, HashGridParameters hashGridParameters )
+{
+    uint level = HashGridGetLevel( GetGlobalPos( X ), hashGridParameters );
+
+    return HashGridGetVoxelSize( level, hashGridParameters );
+}
+
+float3 GetSharcJitter( float3 N, float voxelSize, float jitterAmount )
+{
+    float2 rndScaled = ImportanceSampling::Cosine::GetRay( Rng::Hash::GetFloat2( ) ).xy;
+    rndScaled *= jitterAmount;
+    rndScaled *= voxelSize;
+    rndScaled *= 1.5;
+
+    float3x3 mBasis = Geometry::GetBasis( N );
+
+    return mBasis[ 0 ] * rndScaled.x + mBasis[ 1 ] * rndScaled.y;
+}
+
+bool TryGetSharcRadiance( SharcParameters sharcParams, GeometryProps geometryProps, MaterialProps materialProps, float3 jitter, out float3 radiance )
+{
+    SharcHitData sharcHitData = GetSharcHitData( geometryProps, materialProps );
+    float3 Xglobal = sharcHitData.positionWorld;
+    sharcHitData.positionWorld = Xglobal + jitter;
+
+    // Try jittered position first...
+    bool isFound = SharcGetCachedRadiance( sharcParams, sharcHitData, radiance, false );
+    if( !isFound )
+    {
+        // ...if slipped out of the surface or mismatched normals, try non-jittered position
+        sharcHitData.positionWorld = Xglobal;
+
+        isFound = SharcGetCachedRadiance( sharcParams, sharcHitData, radiance, false );
+    }
+
+    return isFound;
+}
+
+//==========================================
 // TRACER
 //==========================================
 
@@ -965,6 +1044,15 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
     // Find the maximum intensity among the lights the query can hit ( all lights or just nearby ones )
     float2 emissionIntensities = ( ( flags & GR_PREV_EMISSION ) != 0 ) ? gEmissionIntensitiesPrev : gEmissionIntensities;
     float baseIntensity = max( emissionIntensities.x, emissionIntensities.y ) / ( PT_RESAMPLING_WEIGHT_MAX - 1.0 ); // keep non-light candidates selectable
+    if( USE_IS_BASE_INTENSITY_FROM_SHARC && sampleMaxNum > 1 )
+    {
+        SharcParameters sharcParams = GetSharcParameters( );
+        SharcHitData sharcHitData = GetSharcHitData( geometryProps, materialProps, 1.0 );
+
+        float3 radiance = 0;
+        if( SharcGetCachedRadiance( sharcParams, sharcHitData, radiance, false ) )
+            baseIntensity = Color::Luminance( radiance );
+    }
 
     for( uint sampleIndex = 0; sampleIndex < sampleMaxNum; sampleIndex++ )
     {
@@ -1017,6 +1105,11 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
                 float distanceToOccluder = CastVisibilityRay_AnyHit( Xoffset, candidateRay, 0.0, lightProps.x, mipAndCone, gWorldTlas, FLAG_NON_TRANSPARENT );
                 lightIntensity *= distanceToOccluder >= lightProps.x;
             }
+
+            // Bound weights so the correction clamp only guards rounding.
+            // One emitter-hit candidate at weight "K * baseIntensity" among "M - 1" non-emitter candidates has selection probability "K / ( K + M - 1 )", where K = PT_RESAMPLING_WEIGHT_MAX.
+            // With 16 candidates: K = 8 gives ~35%, K = 32 gives ~68%
+            lightIntensity = min( lightIntensity, ( PT_RESAMPLING_WEIGHT_MAX - 1.0 ) * baseIntensity );
 
             lightIntensity += baseIntensity;
         }
@@ -1318,7 +1411,7 @@ float ReprojectIrradiance( bool isPrevFrame, bool isTransmission, Texture2D<floa
 
     // Add global confidence
     if( isPrevFrame )
-        weight *= gUsePrevFrame * GetHistoryWeight( PT_PREV_FRAME_HISTORY_SCALE );
+        weight *= gUsePrevFrame * GetHistoryWeight( PT_PREV_FRAME_HISTORY_ACCEL );
 
     // Read data
     Ldiff = texDiff.SampleLevel( gNearestClamp, uv * rescale, 0 );
@@ -1339,82 +1432,4 @@ float ReprojectIrradiance( bool isPrevFrame, bool isTransmission, Texture2D<floa
     Lspec *= f;
 
     return weight;
-}
-//==========================================
-// SHARC
-//==========================================
-
-float3 GetGlobalPos( float3 X )
-{
-    return gCameraGlobalPos.xyz * gCameraGlobalPos.w + X;
-}
-
-SharcParameters GetSharcParameters( )
-{
-    SharcParameters sharcParams;
-    sharcParams.hashGridParameters.cameraPosition = gCameraGlobalPos.xyz;
-    sharcParams.hashGridParameters.sceneScale = SHARC_SCENE_SCALE;
-    sharcParams.hashGridParameters.logarithmBase = SHARC_GRID_LOGARITHM_BASE;
-    sharcParams.hashGridParameters.levelBias = SHARC_GRID_LEVEL_BIAS;
-    sharcParams.hashGridData.capacity = SHARC_CAPACITY;
-    sharcParams.hashGridData.hashEntriesBuffer = gInOut_SharcHashEntriesBuffer;
-    sharcParams.radianceScale = SHARC_RADIANCE_SCALE;
-    sharcParams.accumulationBuffer = gInOut_SharcAccumulated;
-    sharcParams.resolvedBuffer = gInOut_SharcResolved;
-
-    return sharcParams;
-}
-
-SharcHitData GetSharcHitData( GeometryProps geometryProps, MaterialProps materialProps, float3 materialDemodulation )
-{
-    SharcHitData sharcHitData;
-    sharcHitData.positionWorld = GetGlobalPos( geometryProps.X );
-    sharcHitData.materialDemodulation = materialDemodulation;
-    sharcHitData.normalWorld = ( geometryProps.Has( FLAG_LEAF | FLAG_HAIR ) && USE_SHARC_THIN_NORMAL_MERGING ) ? float3( 0, 0, 1 ) : geometryProps.N;
-    sharcHitData.emissive = materialProps.Lemi;
-
-    return sharcHitData;
-}
-
-SharcHitData GetSharcHitData( GeometryProps geometryProps, MaterialProps materialProps )
-{
-    return GetSharcHitData( geometryProps, materialProps, GetMaterialFactor( geometryProps, materialProps ) );
-}
-
-float GetSharcVoxelSize( float3 X, HashGridParameters hashGridParameters )
-{
-    uint level = HashGridGetLevel( GetGlobalPos( X ), hashGridParameters );
-
-    return HashGridGetVoxelSize( level, hashGridParameters );
-}
-
-float3 GetSharcJitter( float3 N, float voxelSize, float jitterAmount )
-{
-    float2 rndScaled = ImportanceSampling::Cosine::GetRay( Rng::Hash::GetFloat2( ) ).xy;
-    rndScaled *= jitterAmount;
-    rndScaled *= voxelSize;
-    rndScaled *= 1.5;
-
-    float3x3 mBasis = Geometry::GetBasis( N );
-
-    return mBasis[ 0 ] * rndScaled.x + mBasis[ 1 ] * rndScaled.y;
-}
-
-bool TryGetSharcRadiance( SharcParameters sharcParams, GeometryProps geometryProps, MaterialProps materialProps, float3 jitter, out float3 radiance )
-{
-    SharcHitData sharcHitData = GetSharcHitData( geometryProps, materialProps );
-    float3 Xglobal = sharcHitData.positionWorld;
-    sharcHitData.positionWorld = Xglobal + jitter;
-
-    // Try jittered position first...
-    bool isFound = SharcGetCachedRadiance( sharcParams, sharcHitData, radiance, false );
-    if( !isFound )
-    {
-        // ...if slipped out of the surface or mismatched normals, try non-jittered position
-        sharcHitData.positionWorld = Xglobal;
-
-        isFound = SharcGetCachedRadiance( sharcParams, sharcHitData, radiance, false );
-    }
-
-    return isFound;
 }

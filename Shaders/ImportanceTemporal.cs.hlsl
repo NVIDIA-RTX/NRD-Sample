@@ -2,49 +2,41 @@
 
 #include "Shared.hlsli"
 
-NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gInOut_History, u, 0, SET_OTHER );
 NRI_RESOURCE( Texture2D<float4>, gIn_Moments, t, 0, SET_OTHER );
+NRI_RESOURCE( Texture2D<float3>, gIn_SharcData, t, 1, SET_OTHER );
+NRI_RESOURCE( Texture2D<float4>, gIn_History, t, 2, SET_OTHER );
+NRI_RESOURCE( Texture2D<float>, gIn_HistoryLength, t, 3, SET_OTHER );
+
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float>, gOut_HistoryLength, u, 1, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_History, u, 0, SET_OTHER );
 
 [numthreads( 16, 16, 1 )]
 void main( uint2 pixelPos : SV_DispatchThreadID )
 {
-    if( any( pixelPos >= gImportanceSize ) )
+    if( any( pixelPos >= gSharcRenderSize ) )
         return;
 
-    float4 moments = 0;
-    float2 weightSum = 0;
+    float4 moments = gIn_Moments[ pixelPos ];
+    float3 sharcData = gIn_SharcData[ pixelPos ];
 
-    [unroll]
-    for( uint y = 0; y < PT_IMPORTANCE_DOWNSCALE; y++ )
-    {
-        [unroll]
-        for( uint x = 0; x < PT_IMPORTANCE_DOWNSCALE; x++ )
-        {
-            uint2 pos = pixelPos * PT_IMPORTANCE_DOWNSCALE + uint2( x, y );
-            float4 sampleMoments = gIn_Moments[ pos ];
+    float2 historyPos = float2( pixelPos + 0.5 ) + sharcData.xy;
+    float2 historyUv = historyPos * gInvSharcRenderSize;
 
-            float2 weight = float( all( pos < gSharcRenderSize ) );
-            weight *= float2( sampleMoments.xz >= 0.0 ); // ignore missing data
+    float historyLength = gIn_HistoryLength.SampleLevel( gLinearClamp, historyUv, 0 );
+    historyLength = min( historyLength, PT_IMPORTANCE_HISTORY_ACCEL * gMaxAccumulatedFrameNum );
+    historyLength *= all( saturate( historyUv ) == historyUv );
+    historyLength = gFrameIndex == 0 ? 0.0 : historyLength;
 
-            moments += DecodeImportanceMoments( sampleMoments ) * weight.xxyy;
-            weightSum += weight;
-        }
-    }
+    const float exposureScale = gExposure / gExposurePrev;
+    const float2 exposureScales = float2( exposureScale, exposureScale * exposureScale );
 
-    moments /= max( weightSum.xxyy, 1.0 );
+    float4 history = gIn_History.SampleLevel( gLinearClamp, historyUv, 0 );
+    history *= exposureScales.xyxy;
+    history = historyLength == 0.0 ? moments : history;
 
-    float4 history = gInOut_History[ pixelPos ];
+    float w = 1.0 / ( 1.0 + historyLength );
+    moments = lerp( history, moments, w );
 
-    float historyWeight = GetHistoryWeight( PT_IMPORTANCE_HISTORY_SCALE );
-    float2 weight = float2( weightSum > 0.0 );
-    weight *= float2( history.xz >= 0.0 ); // check before decoding
-    weight *= historyWeight;
-
-    history = DecodeImportanceMoments( history );
-    history = historyWeight == 0.0 ? moments : history;
-
-    moments = lerp( moments, history, weight.xxyy );
-    moments.xz -= float2( weightSum == 0.0 ); // keep missing data distinct from a zero mean
-
-    gInOut_History[ pixelPos ] = EncodeImportanceMoments( moments );
+    gOut_History[ pixelPos ] = min( moments, FP16_MAX );
+    gOut_HistoryLength[ pixelPos ] = historyLength + 1.0;
 }

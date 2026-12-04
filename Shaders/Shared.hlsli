@@ -35,6 +35,7 @@
 #define USE_RANDOMIZED_ROUGHNESS            0 // randomize roughness ( a common case in games )
 #define USE_TAA_DEBUG                       0 // 1 - show weight
 #define USE_IS_VISIBILITY                   0 // extra visibility rays for specular and hair importance sampling
+#define USE_IS_BASE_INTENSITY_FROM_SHARC    ( 0 && USE_SHARC ) // replace estimation with a cached illumination estimate
 #define USE_AO_FOR_LAST_BOUNCE              0 // apply a simple AO estimation to SHARC data for the last bounce
 #define USE_BLUE_NOISE_FOR_RADIANCE         ( 0 && !gRR && gDenoiserType != DENOISER_REFERENCE ) // helps to reduce residual boiling, but worsens IQ due to limited coverage of all possible directions
 
@@ -75,19 +76,17 @@
 // Path tracing
 #define PT_THROUGHPUT_THRESHOLD             0.001
 #define PT_IMPORTANCE_SAMPLES_NUM           16 // > 0
-#define PT_IMPORTANCE_DOWNSCALE             3 // againts SHARC dims
-#define PT_IMPORTANCE_HISTORY_SCALE         0.2 // scale for "gMaxAccumulatedFrameNum"
-#define PT_IMPORTANCE_SPATIAL_RADIUS        1 // > 0
-#define PT_IMPORTANCE_MIN_CONTRIBUTION      0.01 // normalized %
-#define PT_IMPORTANCE_LUMINANCE_FLOOR       0.01 // exposure-scaled linear HDR luminance
-#define PT_IMPORTANCE_HIGHLIGHT_START       0.5 // sRGB
+#define PT_IMPORTANCE_HISTORY_ACCEL         0.3 // scale for "gMaxAccumulatedFrameNum"
+#define PT_IMPORTANCE_CUTOFF                0.09 // normalized %
+#define PT_IMPORTANCE_LUMINANCE_BIAS        0.01 // exposure-scaled linear HDR luminance
 #define PT_IMPORTANCE_VARIANCE_THRESHOLD    64.0 // higher values require more noise to justify IS
-#define PT_RESAMPLING_WEIGHT_MAX            8.0 // > 1, higher values favor emissives more but can increase noise from other lighting
+#define PT_RESAMPLING_WEIGHT_MAX            32.0 // > 1, higher values favor emissives more but can increase noise from other lighting
 #define PT_SPEC_LOBE_ENERGY                 0.95 // trimmed to 95%
 #define PT_SHADOW_RAY_OFFSET                0.25 // pixels
 #define PT_BOUNCE_RAY_OFFSET                0.25 // pixels
 #define PT_GLASS_RAY_OFFSET                 0.01 // pixels
 #define PT_GLASS_EXTINCTION                 1.0 // 1 / m
+#define PT_GLASS_INFLUENCE_DISTANCE         1.0 // m, full glass inclusion within this distance, probabilistic fade beyond
 #define PT_GLASS_DIRECT_BOUNCES_NUM         16
 #define PT_GLASS_INDIRECT_BOUNCES_NUM       8
 #define PT_PSR_BOUNCES_NUM                  ( USE_WHITE_FURNACE ? 0 : 2 )
@@ -95,7 +94,7 @@
 #define PT_LEAF_TRANSLUCENCY                0.25
 #define PT_LEAF_THICKNESS                   0.001 // TODO: viewZ dependent?
 #define PT_STRAND_THICKNESS                 80e-6f // m
-#define PT_PREV_FRAME_HISTORY_SCALE         0.3 // normalized %
+#define PT_PREV_FRAME_HISTORY_ACCEL         0.3 // scale for "gMaxAccumulatedFrameNum"
 
 // Spatial HAsh-based Radiance Cache ( SHARC )
 #define SHARC_CAPACITY                      ( 1 << 22 )
@@ -114,7 +113,7 @@
 #define BLUE_NOISE_SPATIAL_DIM              128 // see StaticTexture::ScramblingRanking
 
 // TAA
-#define TAA_HISTORY_SCALE                   0.5
+#define TAA_HISTORY_ACCEL                   0.5 // scale for "gMaxAccumulatedFrameNum"
 #define TAA_HISTORY_SHARPNESS               0.66 // sharper ( was 0.5 )
 #define TAA_SIGMA_SCALE                     2.0 // allow nano ghosting ( was 1.0 ) // TODO: can negatively affect moving shadows
 #define TAA_BLUR_FALLOFF                    0.2 // Gaussian exponent coefficient for the 5x5 filter
@@ -223,11 +222,9 @@ NRI_RESOURCE( cbuffer, GlobalConstants, b, 0, SET_ROOT )
     float2 gInvSharcRenderSize;
     float2 gJitter;
     float2 gJitterPrev;
-    float2 gImportanceUvScale;
     float2 gEmissionIntensities;
     float2 gEmissionIntensitiesPrev;
     uint2 gSharcRenderSize;
-    uint2 gImportanceSize;
     float gSeparator;
     float gRoughnessOverride;
     float gMetalnessOverride;
@@ -243,6 +240,7 @@ NRI_RESOURCE( cbuffer, GlobalConstants, b, 0, SET_ROOT )
     float gTAA;
     float gHdrScale;
     float gExposure;
+    float gExposurePrev;
     float gMipBias;
     float gOrthoMode;
     uint32_t gMaxAccumulatedFrameNum;
@@ -291,18 +289,6 @@ float GetHistoryWeight( float scale )
 {
     float n = gMaxAccumulatedFrameNum * scale;
     return n / ( 1.0 + n );
-}
-
-float4 EncodeImportanceMoments( float4 moments )
-{
-    float4 encoded = log2( 1.0 + max( moments, 0.0 ) );
-    encoded.xz -= float2( moments.xz < 0.0 ); // negative m1 marks an unavailable lobe
-    return encoded;
-}
-
-float4 DecodeImportanceMoments( float4 moments )
-{
-    return max( exp2( moments ) - 1.0, 0.0 );
 }
 
 float3 ApplyTonemap( float3 Lsum )

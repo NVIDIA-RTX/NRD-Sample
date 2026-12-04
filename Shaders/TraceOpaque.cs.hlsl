@@ -6,7 +6,7 @@
 // Inputs
 NRI_RESOURCE( Texture2D<float3>, gIn_PrevComposedDiff, t, 0, SET_OTHER );
 NRI_RESOURCE( Texture2D<float4>, gIn_PrevComposedSpec_PrevViewZ, t, 1, SET_OTHER );
-NRI_RESOURCE( Texture2D<float2>, gIn_Importance, t, 2, SET_OTHER );
+NRI_RESOURCE( Texture2D<float4>, gIn_Importance, t, 2, SET_OTHER );
 
 // Outputs
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Mv, u, 0, SET_OTHER );
@@ -117,8 +117,8 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
     payload.throughput = 1.0 - Lpsr.w;
     payload.eta = BRDF::IOR::Air / BRDF::IOR::Glass;
 
-    float2 importanceUv = ( pixelPos + 0.5 ) * gInvRectSize * gImportanceUvScale;
-    float2 importance = USE_IMPORTANCE_SAMPLING ? gIn_Importance.SampleLevel( gLinearClamp, importanceUv, 0 ) : 0.0;
+    float2 importanceUv = ( pixelPos + 0.5 ) * gInvRectSize;
+    float2 importance = USE_IMPORTANCE_SAMPLING ? gIn_Importance.SampleLevel( gLinearClamp, importanceUv, 0 ).xy : 0.0;
 
     [loop]
     for( uint bounce = 1; bounce <= gBounceNum && !geometryProps.IsMiss( ); bounce++ )
@@ -149,7 +149,7 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
             payload.throughput /= isDiffuse ? diffuseProbability : ( 1.0 - diffuseProbability );
 
             // Importance sampling
-            float lobeImportance = ( bounce == 1 || geometryProps.Has( FLAG_HAIR ) ) ? ( isDiffuse ? importance.x : importance.y ) : 0.0;
+            float lobeImportance = geometryProps.Has( FLAG_HAIR ) ? float( USE_IMPORTANCE_SAMPLING ) : ( bounce == 1 ? ( isDiffuse ? importance.x : importance.y ) : 0.0 );
             uint sampleMaxNum = GetImportanceSampleNum( materialProps.roughness, isDiffuse, lobeImportance, PT_IMPORTANCE_SAMPLES_NUM );
 
             float resamplingWeight;
@@ -178,9 +178,11 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
 
             roughnessAtOrigin = isDiffuse ? 1.0 : materialProps.roughness;
 
-            bool traceGlass = USE_GLASS_IN_OPAQUE_TRACING && ( bounce == 1 || payload.eta > 1.0 );
-            uint flags = traceGlass ? GEOMETRY_ALL : FLAG_NON_TRANSPARENT;
+            float glassRange = PT_GLASS_INFLUENCE_DISTANCE / gUnitToMetersMultiplier;
+            float glassProbability = glassRange * rsqrt( max( glassRange * glassRange, Math::LengthSquared( geometryProps.X ) ) );
+            bool traceGlass = USE_GLASS_IN_OPAQUE_TRACING && ( payload.eta > 1.0 || ( bounce == 1 && Rng::Hash::GetFloat( ) < glassProbability ) ); // bias distant indirect glass towards vacuum, but always trace from inside glass
 
+            uint flags = traceGlass ? GEOMETRY_ALL : FLAG_NON_TRANSPARENT;
             float2 mipAndCone = GetConeAngleFromRoughness( geometryProps.mip, roughnessAtOrigin );
             geometryProps = CastRay( GetXoffset( geometryProps.X, geometryProps.N ), ray, 0.0, INF, mipAndCone, gWorldTlas, flags );
 

@@ -128,7 +128,11 @@ enum class Texture : uint32_t {
     Gradient_Pong,
     Importance,
     EmissiveMoments,
-    ImportanceHistory,
+    SharcData,
+    ImportanceHistory_Ping,
+    ImportanceHistory_Pong,
+    ImportanceHistoryLength_Ping,
+    ImportanceHistoryLength_Pong,
 
     // History
     ComposedDiff,
@@ -179,7 +183,6 @@ enum class Pipeline : uint32_t {
     SharcUpdate,
     SharcResolve,
     ImportanceTemporal,
-    ImportanceResolve,
     ConfidenceBlur,
     TraceOpaque,
     Composition,
@@ -196,8 +199,10 @@ enum class DescriptorSet : uint32_t {
     // SET_OTHER
     SharcUpdatePing,
     SharcUpdatePong,
-    ImportanceTemporal,
-    ImportanceResolve,
+    ImportanceTemporalPing,
+    ImportanceTemporalPong,
+    ConfidenceBlurFirstPing,
+    ConfidenceBlurFirstPong,
     ConfidenceBlurPing,
     ConfidenceBlurPong,
     TraceOpaque,
@@ -564,10 +569,6 @@ public:
 
     inline uint2 GetSharcDims() const {
         return (m_RenderResolution + SHARC_DOWNSCALE - 1) / SHARC_DOWNSCALE;
-    }
-
-    inline uint2 GetImportanceDims() const {
-        return (GetSharcDims() + PT_IMPORTANCE_DOWNSCALE - 1) / PT_IMPORTANCE_DOWNSCALE;
     }
 
     bool Initialize(nri::GraphicsAPI graphicsAPI, bool) override;
@@ -2451,9 +2452,6 @@ void Sample::CreatePipelines(bool recreate) {
     pipelineDesc.shader = utils::LoadShader(deviceDesc.graphicsAPI, "ImportanceTemporal.cs", shaderCodeStorage);
     NRI_ABORT_ON_FAILURE(NRI.CreateComputePipeline(*m_Device, pipelineDesc, Get(Pipeline::ImportanceTemporal)));
 
-    pipelineDesc.shader = utils::LoadShader(deviceDesc.graphicsAPI, "ImportanceResolve.cs", shaderCodeStorage);
-    NRI_ABORT_ON_FAILURE(NRI.CreateComputePipeline(*m_Device, pipelineDesc, Get(Pipeline::ImportanceResolve)));
-
     pipelineDesc.shader = utils::LoadShader(deviceDesc.graphicsAPI, "ConfidenceBlur.cs", shaderCodeStorage);
     NRI_ABORT_ON_FAILURE(NRI.CreateComputePipeline(*m_Device, pipelineDesc, Get(Pipeline::ConfidenceBlur)));
 
@@ -2506,7 +2504,6 @@ void Sample::CreateResourcesAndDescriptors(nri::Format swapChainFormat) {
     constexpr nri::Format shadowFormat = SIGMA_TRANSLUCENCY ? nri::Format::RGBA8_UNORM : nri::Format::R8_UNORM;
 
     const uint2 sharcDims = GetSharcDims();
-    const uint2 importanceDims = GetImportanceDims();
 
     nri::Dim_t w = (nri::Dim_t)m_RenderResolution.x;
     nri::Dim_t h = (nri::Dim_t)m_RenderResolution.y;
@@ -2552,9 +2549,13 @@ void Sample::CreateResourcesAndDescriptors(nri::Format swapChainFormat) {
     CreateTexture(Texture::Gradient_StoredPong, "Gradient_StoredPong", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE);
     CreateTexture(Texture::Gradient_Ping, "Gradient_Ping", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE);
     CreateTexture(Texture::Gradient_Pong, "Gradient_Pong", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE);
-    CreateTexture(Texture::Importance, "Importance", nri::Format::RG16_SFLOAT, (nri::Dim_t)importanceDims.x, (nri::Dim_t)importanceDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
+    CreateTexture(Texture::Importance, "Importance", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
     CreateTexture(Texture::EmissiveMoments, "EmissiveMoments", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
-    CreateTexture(Texture::ImportanceHistory, "ImportanceHistory", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)importanceDims.x, (nri::Dim_t)importanceDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
+    CreateTexture(Texture::SharcData, "SharcData", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
+    CreateTexture(Texture::ImportanceHistory_Ping, "ImportanceHistory_Ping", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
+    CreateTexture(Texture::ImportanceHistory_Pong, "ImportanceHistory_Pong", nri::Format::RGBA16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
+    CreateTexture(Texture::ImportanceHistoryLength_Ping, "ImportanceHistoryLength_Ping", nri::Format::R16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
+    CreateTexture(Texture::ImportanceHistoryLength_Pong, "ImportanceHistoryLength_Pong", nri::Format::R16_SFLOAT, (nri::Dim_t)sharcDims.x, (nri::Dim_t)sharcDims.y, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
     CreateTexture(Texture::ComposedDiff, "ComposedDiff", colorFormat, w, h, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
     CreateTexture(Texture::ComposedSpec_ViewZ, "ComposedSpec_ViewZ", nri::Format::RGBA16_SFLOAT, w, h, 1, 1, false, nri::AccessBits::SHADER_RESOURCE_STORAGE);
     CreateTexture(Texture::TaaHistoryPing, "TaaHistoryPing", taaFormat, w, h, 1, 1, false, nri::AccessBits::SHADER_RESOURCE);
@@ -2608,14 +2609,30 @@ void Sample::CreateDescriptorSets() {
         GetStorageDescriptor(Texture::Gradient_StoredPong),
         GetStorageDescriptor(Texture::Gradient_Ping),
         GetStorageDescriptor(Texture::EmissiveMoments),
+        GetStorageDescriptor(Texture::SharcData),
+    };
+
+    const nri::Descriptor* ConfidenceBlurFirstPing_Textures[] = {
+        GetDescriptor(Texture::Gradient_Ping),
+        GetDescriptor(Texture::ImportanceHistory_Ping),
+        GetDescriptor(Texture::SharcData),
+    };
+
+    const nri::Descriptor* ConfidenceBlurFirstPong_Textures[] = {
+        GetDescriptor(Texture::Gradient_Ping),
+        GetDescriptor(Texture::ImportanceHistory_Pong),
+        GetDescriptor(Texture::SharcData),
     };
 
     const nri::Descriptor* ConfidenceBlurPing_Textures[] = {
         GetDescriptor(Texture::Gradient_Ping),
+        GetDescriptor(Texture::EmissiveMoments),
+        GetDescriptor(Texture::SharcData),
     };
 
     const nri::Descriptor* ConfidenceBlurPing_StorageTextures[] = {
         GetStorageDescriptor(Texture::Gradient_Pong),
+        GetStorageDescriptor(Texture::Importance),
     };
 
     const nri::Descriptor* TaaPing_Textures[] = {
@@ -2637,14 +2654,18 @@ void Sample::CreateDescriptorSets() {
         GetStorageDescriptor(Texture::Gradient_StoredPing),
         GetStorageDescriptor(Texture::Gradient_Ping),
         GetStorageDescriptor(Texture::EmissiveMoments),
+        GetStorageDescriptor(Texture::SharcData),
     };
 
     const nri::Descriptor* ConfidenceBlurPong_Textures[] = {
         GetDescriptor(Texture::Gradient_Pong),
+        GetDescriptor(Texture::Importance),
+        GetDescriptor(Texture::SharcData),
     };
 
     const nri::Descriptor* ConfidenceBlurPong_StorageTextures[] = {
         GetStorageDescriptor(Texture::Gradient_Ping),
+        GetStorageDescriptor(Texture::EmissiveMoments),
     };
 
     const nri::Descriptor* TaaPong_Textures[] = {
@@ -2658,20 +2679,28 @@ void Sample::CreateDescriptorSets() {
     };
 
     // Other
-    const nri::Descriptor* ImportanceTemporal_Textures[] = {
+    const nri::Descriptor* ImportanceTemporalPing_Textures[] = {
         GetDescriptor(Texture::EmissiveMoments),
+        GetDescriptor(Texture::SharcData),
+        GetDescriptor(Texture::ImportanceHistory_Pong),
+        GetDescriptor(Texture::ImportanceHistoryLength_Pong),
     };
 
-    const nri::Descriptor* ImportanceTemporal_StorageTextures[] = {
-        GetStorageDescriptor(Texture::ImportanceHistory),
+    const nri::Descriptor* ImportanceTemporalPing_StorageTextures[] = {
+        GetStorageDescriptor(Texture::ImportanceHistory_Ping),
+        GetStorageDescriptor(Texture::ImportanceHistoryLength_Ping),
     };
 
-    const nri::Descriptor* ImportanceResolve_Textures[] = {
-        GetDescriptor(Texture::ImportanceHistory),
+    const nri::Descriptor* ImportanceTemporalPong_Textures[] = {
+        GetDescriptor(Texture::EmissiveMoments),
+        GetDescriptor(Texture::SharcData),
+        GetDescriptor(Texture::ImportanceHistory_Ping),
+        GetDescriptor(Texture::ImportanceHistoryLength_Ping),
     };
 
-    const nri::Descriptor* ImportanceResolve_StorageTextures[] = {
-        GetStorageDescriptor(Texture::Importance),
+    const nri::Descriptor* ImportanceTemporalPong_StorageTextures[] = {
+        GetStorageDescriptor(Texture::ImportanceHistory_Pong),
+        GetStorageDescriptor(Texture::ImportanceHistoryLength_Pong),
     };
 
     const nri::Descriptor* TraceOpaque_Textures[] = {
@@ -2786,8 +2815,8 @@ void Sample::CreateDescriptorSets() {
 
     // Allocate and update everything in one go
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::SharcUpdatePing), 2, 0));    // and pong
-    NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ImportanceTemporal), 1, 0));
-    NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ImportanceResolve), 1, 0));
+    NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ImportanceTemporalPing), 2, 0));
+    NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ConfidenceBlurFirstPing), 2, 0));
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ConfidenceBlurPing), 2, 0)); // and pong
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::TraceOpaque), 1, 0));
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::Composition), 1, 0));
@@ -2800,14 +2829,18 @@ void Sample::CreateDescriptorSets() {
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_GLOBAL, &Get(DescriptorSet::Global), 1, 0));
 
     std::vector<nri::UpdateDescriptorRangeDesc> updateDescriptorRangeDescs;
-    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceTemporal), 0, 0, ImportanceTemporal_Textures, helper::GetCountOf(ImportanceTemporal_Textures)});
-    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceTemporal), 1, 0, ImportanceTemporal_StorageTextures, helper::GetCountOf(ImportanceTemporal_StorageTextures)});
-    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceResolve), 0, 0, ImportanceResolve_Textures, helper::GetCountOf(ImportanceResolve_Textures)});
-    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceResolve), 1, 0, ImportanceResolve_StorageTextures, helper::GetCountOf(ImportanceResolve_StorageTextures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceTemporalPing), 0, 0, ImportanceTemporalPing_Textures, helper::GetCountOf(ImportanceTemporalPing_Textures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceTemporalPing), 1, 0, ImportanceTemporalPing_StorageTextures, helper::GetCountOf(ImportanceTemporalPing_StorageTextures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceTemporalPong), 0, 0, ImportanceTemporalPong_Textures, helper::GetCountOf(ImportanceTemporalPong_Textures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ImportanceTemporalPong), 1, 0, ImportanceTemporalPong_StorageTextures, helper::GetCountOf(ImportanceTemporalPong_StorageTextures)});
     updateDescriptorRangeDescs.push_back({Get(DescriptorSet::SharcUpdatePing), 0, 0, SharcUpdatePing_Textures, helper::GetCountOf(SharcUpdatePing_Textures)});
     updateDescriptorRangeDescs.push_back({Get(DescriptorSet::SharcUpdatePing), 1, 0, SharcUpdatePing_StorageTextures, helper::GetCountOf(SharcUpdatePing_StorageTextures)});
     updateDescriptorRangeDescs.push_back({Get(DescriptorSet::SharcUpdatePong), 0, 0, SharcUpdatePong_Textures, helper::GetCountOf(SharcUpdatePong_Textures)});
     updateDescriptorRangeDescs.push_back({Get(DescriptorSet::SharcUpdatePong), 1, 0, SharcUpdatePong_StorageTextures, helper::GetCountOf(SharcUpdatePong_StorageTextures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ConfidenceBlurFirstPing), 0, 0, ConfidenceBlurFirstPing_Textures, helper::GetCountOf(ConfidenceBlurFirstPing_Textures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ConfidenceBlurFirstPing), 1, 0, ConfidenceBlurPing_StorageTextures, helper::GetCountOf(ConfidenceBlurPing_StorageTextures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ConfidenceBlurFirstPong), 0, 0, ConfidenceBlurFirstPong_Textures, helper::GetCountOf(ConfidenceBlurFirstPong_Textures)});
+    updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ConfidenceBlurFirstPong), 1, 0, ConfidenceBlurPing_StorageTextures, helper::GetCountOf(ConfidenceBlurPing_StorageTextures)});
     updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ConfidenceBlurPing), 0, 0, ConfidenceBlurPing_Textures, helper::GetCountOf(ConfidenceBlurPing_Textures)});
     updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ConfidenceBlurPing), 1, 0, ConfidenceBlurPing_StorageTextures, helper::GetCountOf(ConfidenceBlurPing_StorageTextures)});
     updateDescriptorRangeDescs.push_back({Get(DescriptorSet::ConfidenceBlurPong), 0, 0, ConfidenceBlurPong_Textures, helper::GetCountOf(ConfidenceBlurPong_Textures)});
@@ -3252,7 +3285,6 @@ void Sample::UpdateConstantBuffer(uint32_t frameIndex) {
     uint32_t rectHprev = uint32_t(m_RenderResolution.y * m_SettingsPrev.resolutionScale + 0.5f);
 
     const uint2 sharcDims = GetSharcDims();
-    const uint2 importanceDims = GetImportanceDims();
 
     float2 renderSize = float2(float(m_RenderResolution.x), float(m_RenderResolution.y));
     float2 outputSize = float2(float(GetOutputResolution().x), float(GetOutputResolution().y));
@@ -3311,11 +3343,9 @@ void Sample::UpdateConstantBuffer(uint32_t frameIndex) {
         constants.gInvSharcRenderSize = 1.0f / float2(sharcDims);
         constants.gJitter = jitter;
         constants.gJitterPrev = jitterPrev;
-        constants.gImportanceUvScale = float2(sharcDims) / float2(importanceDims * PT_IMPORTANCE_DOWNSCALE);
         constants.gEmissionIntensities = m_Settings.emission ? float2(m_Settings.emissionIntensityLights, m_Settings.emissionIntensityCubes) : float2(0.0f);
         constants.gEmissionIntensitiesPrev = m_SettingsPrev.emission ? float2(m_SettingsPrev.emissionIntensityLights, m_SettingsPrev.emissionIntensityCubes) : float2(0.0f);
         constants.gSharcRenderSize = sharcDims;
-        constants.gImportanceSize = importanceDims;
         constants.gSeparator = USE_SHARC_DEBUG == 0 ? m_Settings.separator : 1.0f;
         constants.gRoughnessOverride = m_Settings.roughnessOverride;
         constants.gMetalnessOverride = m_Settings.metalnessOverride;
@@ -3331,6 +3361,7 @@ void Sample::UpdateConstantBuffer(uint32_t frameIndex) {
         constants.gTAA = (m_Settings.denoiser != DENOISER_REFERENCE && m_Settings.TAA) ? 1.0f : 0.0f;
         constants.gHdrScale = displayDesc.isHDR ? displayDesc.maxLuminance / 80.0f : 1.0f;
         constants.gExposure = m_Settings.exposure;
+        constants.gExposurePrev = m_SettingsPrev.exposure;
         constants.gMipBias = mipBias;
         constants.gOrthoMode = orthoMode;
         constants.gMaxAccumulatedFrameNum = m_Settings.maxAccumulatedFrameNum;
@@ -3406,7 +3437,6 @@ void Sample::RenderFrame(uint32_t frameIndex) {
 
     // Sizes
     const uint2 sharcDims = GetSharcDims();
-    const uint2 importanceDims = GetImportanceDims();
     uint32_t rectW = uint32_t(m_RenderResolution.x * m_Settings.resolutionScale + 0.5f);
     uint32_t rectH = uint32_t(m_RenderResolution.y * m_Settings.resolutionScale + 0.5f);
     uint32_t rectGridW = (rectW + 15) / 16;
@@ -3543,8 +3573,8 @@ void Sample::RenderFrame(uint32_t frameIndex) {
         { // Update
             helper::Annotation annotation(NRI, commandBuffer, "SHARC - Update");
 
-            const Texture prevRadiance = isEven ? Texture::Gradient_StoredPong : Texture::Gradient_StoredPing;
-            const Texture currRadiance = isEven ? Texture::Gradient_StoredPing : Texture::Gradient_StoredPong;
+            const Texture prevRadiance = isEven ? Texture::Gradient_StoredPing : Texture::Gradient_StoredPong;
+            const Texture currRadiance = isEven ? Texture::Gradient_StoredPong : Texture::Gradient_StoredPing;
             const TextureState transitions[] = {
                 // Input
                 {prevRadiance, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
@@ -3552,6 +3582,7 @@ void Sample::RenderFrame(uint32_t frameIndex) {
                 {currRadiance, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
                 {Texture::Gradient_Ping, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
                 {Texture::EmissiveMoments, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+                {Texture::SharcData, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             };
 
             nri::BarrierDesc barrierDesc = {};
@@ -3574,46 +3605,50 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             NRI.CmdDispatch(commandBuffer, {(SHARC_CAPACITY + LINEAR_BLOCK_SIZE - 1) / LINEAR_BLOCK_SIZE, 1, 1});
             NRI.CmdBarrier(commandBuffer, bufferBarrierDesc);
         }
-
-        { // History confidence
-            helper::Annotation annotation(NRI, commandBuffer, "History confidence - Blur");
-
-            // Blur
-            for (uint32_t i = 0; i < 5u; i++) { // must be odd
-                const TextureState transitions[] = {
-                    // Input
-                    {i % 2 == 0 ? Texture::Gradient_Ping : Texture::Gradient_Pong, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
-                    // Output
-                    {i % 2 == 0 ? Texture::Gradient_Pong : Texture::Gradient_Ping, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
-                };
-
-                nri::BarrierDesc barrierDesc = {};
-                barrierDesc.textures = optimizedTransitions.data();
-                barrierDesc.textureNum = BuildOptimizedTransitions(transitions, helper::GetCountOf(transitions), optimizedTransitions);
-                NRI.CmdBarrier(commandBuffer, barrierDesc);
-
-                nri::SetDescriptorSetDesc otherSet = {SET_OTHER, Get(i % 2 == 0 ? DescriptorSet::ConfidenceBlurPing : DescriptorSet::ConfidenceBlurPong)};
-                NRI.CmdSetDescriptorSet(commandBuffer, otherSet);
-
-                uint32_t step = 1 + i;
-                nri::SetRootConstantsDesc rootConstants = {0, &step, 4};
-                NRI.CmdSetRootConstants(commandBuffer, rootConstants);
-
-                NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::ConfidenceBlur));
-                NRI.CmdDispatch(commandBuffer, {(sharcDims.x + 15) / 16, (sharcDims.y + 15) / 16, 1});
-            }
-        }
     }
 
-    if constexpr (USE_IMPORTANCE_SAMPLING) {
-        helper::Annotation importance(NRI, commandBuffer, "Importance");
+    if constexpr (USE_SHARC) {
+        helper::Annotation annotation(NRI, commandBuffer, "Importance - Temporal");
 
-        { // Importance - temporal
-            helper::Annotation annotation(NRI, commandBuffer, "Temporal");
+        const Texture historyInput = isEven ? Texture::ImportanceHistory_Pong : Texture::ImportanceHistory_Ping;
+        const Texture historyOutput = isEven ? Texture::ImportanceHistory_Ping : Texture::ImportanceHistory_Pong;
+        const Texture historyLengthInput = isEven ? Texture::ImportanceHistoryLength_Pong : Texture::ImportanceHistoryLength_Ping;
+        const Texture historyLengthOutput = isEven ? Texture::ImportanceHistoryLength_Ping : Texture::ImportanceHistoryLength_Pong;
 
+        const TextureState transitions[] = {
+            {Texture::EmissiveMoments, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
+            {Texture::SharcData, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
+            {historyInput, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
+            {historyLengthInput, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
+            {historyOutput, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+            {historyLengthOutput, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+        };
+
+        nri::BarrierDesc barrierDesc = {};
+        barrierDesc.textures = optimizedTransitions.data();
+        barrierDesc.textureNum = BuildOptimizedTransitions(transitions, helper::GetCountOf(transitions), optimizedTransitions);
+        NRI.CmdBarrier(commandBuffer, barrierDesc);
+
+        nri::SetDescriptorSetDesc otherSet = {SET_OTHER, Get(isEven ? DescriptorSet::ImportanceTemporalPing : DescriptorSet::ImportanceTemporalPong)};
+        NRI.CmdSetDescriptorSet(commandBuffer, otherSet);
+
+        NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::ImportanceTemporal));
+        NRI.CmdDispatch(commandBuffer, {(sharcDims.x + 15) / 16, (sharcDims.y + 15) / 16, 1});
+    }
+
+    if constexpr (USE_SHARC) {
+        helper::Annotation annotation(NRI, commandBuffer, "Importance & Confidence - Blur");
+
+        for (uint32_t i = 0; i < 5u; i++) { // must be odd
+            const Texture momentsInput = i == 0 ? (isEven ? Texture::ImportanceHistory_Ping : Texture::ImportanceHistory_Pong) : (i % 2 == 0 ? Texture::EmissiveMoments : Texture::Importance);
             const TextureState transitions[] = {
-                {Texture::EmissiveMoments, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
-                {Texture::ImportanceHistory, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+                // Input
+                {i % 2 == 0 ? Texture::Gradient_Ping : Texture::Gradient_Pong, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
+                {momentsInput, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
+                {Texture::SharcData, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
+                // Output
+                {i % 2 == 0 ? Texture::Gradient_Pong : Texture::Gradient_Ping, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+                {i % 2 == 0 ? Texture::Importance : Texture::EmissiveMoments, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             };
 
             nri::BarrierDesc barrierDesc = {};
@@ -3621,31 +3656,19 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             barrierDesc.textureNum = BuildOptimizedTransitions(transitions, helper::GetCountOf(transitions), optimizedTransitions);
             NRI.CmdBarrier(commandBuffer, barrierDesc);
 
-            nri::SetDescriptorSetDesc otherSet = {SET_OTHER, Get(DescriptorSet::ImportanceTemporal)};
+            DescriptorSet descriptorSet = i % 2 == 0 ? DescriptorSet::ConfidenceBlurPing : DescriptorSet::ConfidenceBlurPong;
+            if (i == 0)
+                descriptorSet = isEven ? DescriptorSet::ConfidenceBlurFirstPing : DescriptorSet::ConfidenceBlurFirstPong;
+
+            nri::SetDescriptorSetDesc otherSet = {SET_OTHER, Get(descriptorSet)};
             NRI.CmdSetDescriptorSet(commandBuffer, otherSet);
 
-            NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::ImportanceTemporal));
-            NRI.CmdDispatch(commandBuffer, {(importanceDims.x + 15) / 16, (importanceDims.y + 15) / 16, 1});
-        }
+            float step = 1.0f + float(i);
+            nri::SetRootConstantsDesc rootConstants = {0, &step, 4};
+            NRI.CmdSetRootConstants(commandBuffer, rootConstants);
 
-        { // Importance - spatial resolve
-            helper::Annotation annotation(NRI, commandBuffer, "Spatial & Resolve");
-
-            const TextureState transitions[] = {
-                {Texture::ImportanceHistory, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
-                {Texture::Importance, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
-            };
-
-            nri::BarrierDesc barrierDesc = {};
-            barrierDesc.textures = optimizedTransitions.data();
-            barrierDesc.textureNum = BuildOptimizedTransitions(transitions, helper::GetCountOf(transitions), optimizedTransitions);
-            NRI.CmdBarrier(commandBuffer, barrierDesc);
-
-            nri::SetDescriptorSetDesc otherSet = {SET_OTHER, Get(DescriptorSet::ImportanceResolve)};
-            NRI.CmdSetDescriptorSet(commandBuffer, otherSet);
-
-            NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::ImportanceResolve));
-            NRI.CmdDispatch(commandBuffer, {(importanceDims.x + 15) / 16, (importanceDims.y + 15) / 16, 1});
+            NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::ConfidenceBlur));
+            NRI.CmdDispatch(commandBuffer, {(sharcDims.x + 15) / 16, (sharcDims.y + 15) / 16, 1});
         }
     }
 
