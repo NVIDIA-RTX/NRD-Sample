@@ -165,7 +165,7 @@ void main( int2 threadPos : SV_GroupThreadID, int2 pixelPos : SV_DispatchThreadI
     // TODO: anti-flickering, compatible with "mixRate"?
 
     // Final mix
-    float historyWeight = gTAA * GetHistoryWeight( TAA_HISTORY_SCALE );
+    float historyWeight = gTAA * GetHistoryWeight( TAA_HISTORY_ACCEL );
     float3 result = lerp( input, clampedHistory, min( mixRate, historyWeight ) );
 
     // Output
