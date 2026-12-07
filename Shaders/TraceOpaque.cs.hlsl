@@ -292,7 +292,7 @@ void WriteResult( uint2 outPixelPos, float4 diff, float4 spec, float4 diffSh, fl
 #endif
 }
 
-[numthreads( 16, 16, 1 )]
+[numthreads( PT_TRACE_OPAQUE_GROUP_X, PT_TRACE_OPAQUE_GROUP_Y, 1 )]
 void main( uint2 pixelPos : SV_DispatchThreadID )
 {
     //================================================================================================================================================================================

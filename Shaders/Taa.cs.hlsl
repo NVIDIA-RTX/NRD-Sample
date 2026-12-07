@@ -92,42 +92,41 @@ void main( int2 threadPos : SV_GroupThreadID, int2 pixelPos : SV_DispatchThreadI
     bool want5x5 = centerMv.w < 0.0; // 5x5 is needed for hair ( super thin ) and glass ( noisy ), also it's safe to use it for sky to get better edges
 
     [unroll]
-    for( int dy = 0; dy <= BORDER * 2; dy++ )
+    for( int sampleIndex = 0; sampleIndex < ( BORDER * 2 + 1 ) * ( BORDER * 2 + 1 ); sampleIndex++ )
     {
-        [unroll]
-        for( int dx = 0; dx <= BORDER * 2; dx++ )
+        const int dx = sampleIndex % ( BORDER * 2 + 1 );
+        const int dy = sampleIndex / ( BORDER * 2 + 1 );
+
+        if( !want5x5 && ( dx == 0 || dx == BORDER * 2 || dy == 0 || dy == BORDER * 2 ) )
+            continue;
+
+        int2 offset = int2( dx, dy );
+        int2 smemPos = threadPos + offset;
+
+        float3 c = s_Color[ smemPos.y ][ smemPos.x ];
+        float4 mv = s_Mv[ smemPos.y ][ smemPos.x ];
+        float viewZ = abs( mv.w );
+
+        // Keep candidate MV dilation at 3x3 even when color statistics use 5x5
+        if( dx == BORDER && dy == BORDER )
+            input = c;
+        else if( viewZ < minViewZ && all( abs( offset - BORDER ) <= 1 ) )
         {
-            if( !want5x5 && ( dx == 0 || dx == BORDER * 2 || dy == 0 || dy == BORDER * 2 ) )
-                continue;
-
-            int2 offset = int2( dx, dy );
-            int2 smemPos = threadPos + offset;
-
-            float3 c = s_Color[ smemPos.y ][ smemPos.x ];
-            float4 mv = s_Mv[ smemPos.y ][ smemPos.x ];
-            float viewZ = abs( mv.w );
-
-            // Keep candidate MV dilation at 3x3 even when color statistics use 5x5
-            if( dx == BORDER && dy == BORDER )
-                input = c;
-            else if( viewZ < minViewZ && all( abs( offset - BORDER ) <= 1 ) )
-            {
-                minViewZ = viewZ;
-                offseti = offset;
-            }
-
-            float w = TAA_WEIGHTS[ abs( dx - BORDER ) ] * TAA_WEIGHTS[ abs( dy - BORDER ) ];
-
-            // Color moments
-            m1 += c * w;
-            m2 += c * c * w;
-            sum += w;
-
-            // Smooth noisy glass MV
-            w *= mv.z;
-            glassMotionSum += mv.xy * w;
-            glassMotionWeightSum += w;
+            minViewZ = viewZ;
+            offseti = offset;
         }
+
+        float w = TAA_WEIGHTS[ abs( dx - BORDER ) ] * TAA_WEIGHTS[ abs( dy - BORDER ) ];
+
+        // Color moments
+        m1 += c * w;
+        m2 += c * c * w;
+        sum += w;
+
+        // Smooth noisy glass MV
+        w *= mv.z;
+        glassMotionSum += mv.xy * w;
+        glassMotionWeightSum += w;
     }
 
     m1 /= sum;
