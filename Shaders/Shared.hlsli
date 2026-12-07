@@ -84,6 +84,10 @@
 #define SET_ROOT                            3
 
 // Path tracing
+#define PT_TRACE_OPAQUE_GROUP_X             8
+#define PT_TRACE_OPAQUE_GROUP_Y             8
+#define PT_TRACE_TRANSPARENT_GROUP_X        8
+#define PT_TRACE_TRANSPARENT_GROUP_Y        8
 #define PT_THROUGHPUT_THRESHOLD             0.001
 #define PT_IMPORTANCE_SAMPLES_NUM           16 // > 0
 #define PT_IMPORTANCE_HISTORY_ACCEL         0.3 // scale for "gMaxAccumulatedFrameNum"
@@ -107,6 +111,8 @@
 #define PT_PREV_FRAME_HISTORY_ACCEL         0.3 // scale for "gMaxAccumulatedFrameNum"
 
 // Spatial HAsh-based Radiance Cache ( SHARC )
+#define SHARC_UPDATE_GROUP_X                16
+#define SHARC_UPDATE_GROUP_Y                16
 #define SHARC_CAPACITY                      ( 1 << 22 )
 #define SHARC_SCENE_SCALE                   45.0
 #define SHARC_DOWNSCALE                     5
@@ -119,9 +125,6 @@
 #define SHARC_RESAMPLING_DEPTH_MIN          1
 #define SHARC_PROPAGATION_DEPTH             4 // new version use 2, it looks worse
 
-// Blue noise
-#define BLUE_NOISE_SPATIAL_DIM              128 // see StaticTexture::ScramblingRanking
-
 // TAA
 #define TAA_HISTORY_ACCEL                   0.5 // scale for "gMaxAccumulatedFrameNum"
 #define TAA_HISTORY_SHARPNESS               0.66 // sharper ( was 0.5 )
@@ -129,6 +132,7 @@
 #define TAA_BLUR_FALLOFF                    0.2 // Gaussian exponent coefficient for the 5x5 filter
 
 // Other
+#define BLUE_NOISE_SPATIAL_DIM              128 // see StaticTexture::ScramblingRanking
 #define FP16_MAX                            65504.0
 #define INF                                 1e5 // IMPORTANT: INF * FP16_VIEWZ_SCALE < FP16_MAX!
 #define LINEAR_BLOCK_SIZE                   256

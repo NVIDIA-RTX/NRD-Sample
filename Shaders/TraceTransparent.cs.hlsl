@@ -134,7 +134,7 @@ float GetQuadDetail( float luminance )
 // MAIN
 //========================================================================================
 
-[numthreads( 16, 16, 1 )]
+[numthreads( PT_TRACE_TRANSPARENT_GROUP_X, PT_TRACE_TRANSPARENT_GROUP_Y, 1 )]
 void main( int2 pixelPos : SV_DispatchThreadID )
 {
     if( any( pixelPos >= int2( gRectSize ) ) )

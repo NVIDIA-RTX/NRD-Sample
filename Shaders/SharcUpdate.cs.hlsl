@@ -51,6 +51,7 @@ float4 Trace( uint2 pixelPos, compiletime int mode, out float4 moments )
 
     // Jump through mirrors, and glass for FULL
     GeometryProps geometryProps;
+    MaterialProps materialProps;
 
     float3 primaryRay = ray;
     float3 Xvirtual = 0;
@@ -66,7 +67,7 @@ float4 Trace( uint2 pixelPos, compiletime int mode, out float4 moments )
         uint flags = ( mode != FULL || bounce == DELTA_BOUNCES_NUM ) ? FLAG_NON_TRANSPARENT : GEOMETRY_ALL;
 
         geometryProps = CastRay( Xoffset, ray, 0.0, INF, mip, gWorldTlas, flags );
-        MaterialProps materialProps = GetMaterialProps( geometryProps, mode == PREV );
+        materialProps = GetMaterialProps( geometryProps, mode == PREV );
 
         if( mode == CURR )
         {
@@ -116,8 +117,6 @@ float4 Trace( uint2 pixelPos, compiletime int mode, out float4 moments )
     SharcInit( sharcState );
 
     // Primary
-    MaterialProps materialProps = GetMaterialProps( geometryProps, mode == PREV );
-
     float3 materialDemodulation0 = GetMaterialFactor( geometryProps, materialProps );
     float pathThroughput = 1.0; // materials maybe demodulated via "1.0 / Color::Luminance( materialDemodulation0 )", but it will require adjustments in other places...
 
@@ -257,7 +256,7 @@ float4 Trace( uint2 pixelPos, compiletime int mode, out float4 moments )
     return gradientData;
 }
 
-[numthreads( 16, 16, 1 )]
+[numthreads( SHARC_UPDATE_GROUP_X, SHARC_UPDATE_GROUP_Y, 1 )]
 void main( uint2 pixelPos : SV_DispatchThreadID )
 {
     if( any( pixelPos >= gSharcRenderSize ) )

@@ -698,6 +698,8 @@ private:
     std::vector<InstanceData> m_InstanceData;
     std::vector<nri::TopLevelInstance> m_WorldTlasData;
     std::vector<nri::TopLevelInstance> m_LightTlasData;
+    std::vector<nri::TopLevelInstance> m_WorldTlasDataPrev;
+    std::vector<nri::TopLevelInstance> m_LightTlasDataPrev;
     std::vector<AnimatedInstance> m_AnimatedInstances;
     std::array<float, 256> m_FrameTimes = {};
     Settings m_Settings = {};
@@ -3481,6 +3483,8 @@ void Sample::GatherInstanceData() {
     m_MaterialGridInstanceOffset = uint32_t(-1);
 
     m_InstanceData.clear();
+    m_WorldTlasData.swap(m_WorldTlasDataPrev);
+    m_LightTlasData.swap(m_LightTlasDataPrev);
     m_WorldTlasData.clear();
     m_LightTlasData.clear();
 
@@ -4005,7 +4009,14 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             buildTopLevelAccelerationStructureDescs[1].scratchOffset = 0;
         }
 
-        NRI.CmdBuildTopLevelAccelerationStructures(commandBuffer, buildTopLevelAccelerationStructureDescs, helper::GetCountOf(buildTopLevelAccelerationStructureDescs));
+        // Reuse TLAS while instance transforms, masks and BLAS handles are unchanged
+        const bool worldTlasChanged = frameIndex == 0 || m_WorldTlasData.size() != m_WorldTlasDataPrev.size()
+            || (!m_WorldTlasData.empty() && memcmp(m_WorldTlasData.data(), m_WorldTlasDataPrev.data(), helper::GetByteSizeOf(m_WorldTlasData)) != 0);
+        const bool lightTlasChanged = frameIndex == 0 || m_LightTlasData.size() != m_LightTlasDataPrev.size()
+            || (!m_LightTlasData.empty() && memcmp(m_LightTlasData.data(), m_LightTlasDataPrev.data(), helper::GetByteSizeOf(m_LightTlasData)) != 0);
+        const uint32_t buildNum = uint32_t(worldTlasChanged) + uint32_t(lightTlasChanged);
+        if (buildNum)
+            NRI.CmdBuildTopLevelAccelerationStructures(commandBuffer, buildTopLevelAccelerationStructureDescs + (worldTlasChanged ? 0 : 1), buildNum);
 
         if (frameIndex == 0 && USE_SHARC)
             NRI.CmdZeroBuffer(commandBuffer, *Get(Buffer::SharcAccumulated), 0, nri::WHOLE_SIZE);
@@ -4067,7 +4078,7 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             NRI.CmdSetDescriptorSet(commandBuffer, otherSet);
 
             NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::SharcUpdate));
-            NRI.CmdDispatch(commandBuffer, {(sharcDims.x + 15) / 16, (sharcDims.y + 15) / 16, 1});
+            NRI.CmdDispatch(commandBuffer, {(sharcDims.x + SHARC_UPDATE_GROUP_X - 1) / SHARC_UPDATE_GROUP_X, (sharcDims.y + SHARC_UPDATE_GROUP_Y - 1) / SHARC_UPDATE_GROUP_Y, 1});
             NRI.CmdBarrier(commandBuffer, bufferBarrierDesc);
         }
 
@@ -4178,7 +4189,7 @@ void Sample::RenderFrame(uint32_t frameIndex) {
         NRI.CmdSetDescriptorSet(commandBuffer, otherSet);
 
         NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::TraceOpaque));
-        NRI.CmdDispatch(commandBuffer, {rectGridW, rectGridH, 1});
+        NRI.CmdDispatch(commandBuffer, {(rectW + PT_TRACE_OPAQUE_GROUP_X - 1) / PT_TRACE_OPAQUE_GROUP_X, (rectH + PT_TRACE_OPAQUE_GROUP_Y - 1) / PT_TRACE_OPAQUE_GROUP_Y, 1});
     }
 
 #if (NRD_MODE < OCCLUSION)
@@ -4325,7 +4336,7 @@ void Sample::RenderFrame(uint32_t frameIndex) {
         NRI.CmdSetDescriptorSet(commandBuffer, otherSet);
 
         NRI.CmdSetPipeline(commandBuffer, *Get(Pipeline::TraceTransparent));
-        NRI.CmdDispatch(commandBuffer, {rectGridW, rectGridH, 1});
+        NRI.CmdDispatch(commandBuffer, {(rectW + PT_TRACE_TRANSPARENT_GROUP_X - 1) / PT_TRACE_TRANSPARENT_GROUP_X, (rectH + PT_TRACE_TRANSPARENT_GROUP_Y - 1) / PT_TRACE_TRANSPARENT_GROUP_Y, 1});
     }
 
     if (m_Settings.denoiser == DENOISER_REFERENCE) { // Reference

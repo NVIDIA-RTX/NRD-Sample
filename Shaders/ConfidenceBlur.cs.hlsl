@@ -63,39 +63,38 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
     float2 uvStep = g_PushConstants.step * gInvSharcRenderSize;
 
     [unroll]
-    for( int i = -2; i <= 2; i++ )
+    for( int sampleIndex = 0; sampleIndex < 25; sampleIndex++ )
     {
-        [unroll]
-        for( int j = -2; j <= 2; j++ )
-        {
-            if( i == 0 && j == 0 )
-                continue;
+        const int i = sampleIndex / 5 - 2;
+        const int j = sampleIndex % 5 - 2;
 
-            float2 uv = pixelUv + float2( i, j ) * uvStep;
-            float4 data = gIn_Gradient.SampleLevel( gNearestClamp, uv, 0 );
-            float4 m = gIn_Moments.SampleLevel( gNearestClamp, uv, 0 );
+        if( i == 0 && j == 0 )
+            continue;
 
-            // Gaussian weight
-            float d = length( float2( i, j ) ) / 2.0;
-            float w = exp( -2.0 * d * d );
+        float2 uv = pixelUv + float2( i, j ) * uvStep;
+        float4 data = gIn_Gradient.SampleLevel( gNearestClamp, uv, 0 );
+        float4 m = gIn_Moments.SampleLevel( gNearestClamp, uv, 0 );
 
-            // Plane distance weight
-            float z = data.w / FP16_VIEWZ_SCALE;
-            float3 Xv = Geometry::ReconstructViewPosition( uv, gCameraFrustum, z, gOrthoMode );
-            float NoX = dot( Nv0, Xv );
-            w *= ComputeNonExponentialWeight( NoX, geometryWeightParams.x, geometryWeightParams.y );
+        // Gaussian weight
+        float d = length( float2( i, j ) ) / 2.0;
+        float w = exp( -2.0 * d * d );
 
-            // Normal weight
-            float3 Nv = Packing::DecodeUnitVector( data.yz );
-            float NoN = saturate( dot( Nv0, Nv ) );
-            w *= NoN * NoN;
-            w *= float( all( saturate( uv ) == uv ) );
+        // Plane distance weight
+        float z = data.w / FP16_VIEWZ_SCALE;
+        float3 Xv = Geometry::ReconstructViewPosition( uv, gCameraFrustum, z, gOrthoMode );
+        float NoX = dot( Nv0, Xv );
+        w *= ComputeNonExponentialWeight( NoX, geometryWeightParams.x, geometryWeightParams.y );
 
-            // Accumulate
-            gradient += data.x * w;
-            moments += m * w;
-            sum += w;
-        }
+        // Normal weight
+        float3 Nv = Packing::DecodeUnitVector( data.yz );
+        float NoN = saturate( dot( Nv0, Nv ) );
+        w *= NoN * NoN;
+        w *= float( all( saturate( uv ) == uv ) );
+
+        // Accumulate
+        gradient += data.x * w;
+        moments += m * w;
+        sum += w;
     }
 
     gradient /= sum;

@@ -237,10 +237,14 @@ MaterialProps GetMaterialProps( GeometryProps geometryProps, compiletime bool us
     // Emission
     float3 Lemi = 0.0;
 #if( USE_WHITE_FURNACE == 0 )
-    coords = GetSamplingCoords( baseTexture + 3, geometryProps.uv, geometryProps.mip, MIP_VISIBILITY );
-    Lemi = gIn_Textures[ NonUniformResourceIndex( baseTexture + 3 ) ].SampleLevel( gLinearMipmapLinearSampler, coords.xy, coords.z ).xyz;
-    Lemi *= instanceData.emissionAndRoughnessScale.xyz;
-    Lemi *= ( baseColor + 0.01 ) / ( max( baseColor, max( baseColor, baseColor ) ) + 0.01 );
+    [branch]
+    if( any( instanceData.emissionAndRoughnessScale.xyz != 0.0 ) )
+    {
+        coords = GetSamplingCoords( baseTexture + 3, geometryProps.uv, geometryProps.mip, MIP_VISIBILITY );
+        Lemi = gIn_Textures[ NonUniformResourceIndex( baseTexture + 3 ) ].SampleLevel( gLinearMipmapLinearSampler, coords.xy, coords.z ).xyz;
+        Lemi *= instanceData.emissionAndRoughnessScale.xyz;
+        Lemi *= ( baseColor + 0.01 ) / ( max( baseColor, max( baseColor, baseColor ) ) + 0.01 );
+    }
 
     [flatten]
     if( geometryProps.Has( FLAG_FORCED_EMISSION ) )
