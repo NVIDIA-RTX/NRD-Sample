@@ -4,16 +4,14 @@
 
 NRI_RESOURCE( Texture2D<float4>, gIn_Normal_Roughness, t, 0, SET_OTHER );
 NRI_RESOURCE( Texture2D<float4>, gIn_BaseColor_Metalness, t, 1, SET_OTHER );
-NRI_RESOURCE( Texture2D<float4>, gIn_Spec, t, 2, SET_OTHER );
-NRI_RESOURCE( Texture2D<float4>, gIn_Mv, t, 3, SET_OTHER );
+NRI_RESOURCE( Texture2D<float4>, gIn_Mv, t, 2, SET_OTHER );
 
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float>, gInOut_ViewZ, u, 0, SET_OTHER );
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float3>, gOut_DiffAlbedo, u, 1, SET_OTHER );
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float3>, gOut_SpecAlbedo, u, 2, SET_OTHER );
-NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float>, gOut_SpecHitDistance, u, 3, SET_OTHER );
-NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Normal_Roughness, u, 4, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Normal_Roughness, u, 3, SET_OTHER );
 
-NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Mv, u, 5, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Mv, u, 4, SET_OTHER );
 
 #define BORDER      2
 #define GROUP_X     16
@@ -80,8 +78,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID, uint2 threadPos : SV_GroupThrea
     // RR specific
     if( gRR )
     {
-        float normMaterialID;
-        float4 normalAndRoughness = NRD_FrontEnd_UnpackNormalAndRoughness( gIn_Normal_Roughness[ pixelPos ], normMaterialID );
+        float4 normalAndRoughness = NRD_FrontEnd_UnpackNormalAndRoughness( gIn_Normal_Roughness[ pixelPos ] );
         float3 N = normalAndRoughness.xyz;
         float roughness = normalAndRoughness.w;
 
@@ -94,14 +91,10 @@ void main( uint2 pixelPos : SV_DispatchThreadID, uint2 threadPos : SV_GroupThrea
         float NoV = abs( dot( N, V ) );
         float3 Fenv = BRDF::EnvironmentTerm_Rtg( Rf0, NoV, roughness );
 
-        float scaleHitDistance = gDenoiserType == DENOISER_RELAX ? 1.0 : _REBLUR_GetHitDistanceNormalization( viewZ, gHitDistSettings.xyz, roughness );
-        float specHitDistance = gIn_Spec[ pixelPos ].w * scaleHitDistance;
-
         bool isSky = abs( viewZ ) == INF;
 
-        gOut_DiffAlbedo[ pixelPos ] = isSky ? 0.0 : albedo * ( 1.0 - Fenv ); // NGX doesn't support sRGB, manual linearization needed
+        gOut_DiffAlbedo[ pixelPos ] = isSky ? 0.0 : albedo * ( 1.0 - Fenv ); // RR requires linear albedo
         gOut_SpecAlbedo[ pixelPos ] = isSky ? 0.0 : Fenv;
-        gOut_SpecHitDistance[ pixelPos ] = isSky ? 0.0 : specHitDistance;
         gOut_Normal_Roughness[ pixelPos ] = float4( N, roughness ); // NGX supports only this encoding
     }
 }

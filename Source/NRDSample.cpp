@@ -34,7 +34,7 @@ constexpr bool CAMERA_RELATIVE = true;
 constexpr bool ALLOW_BLAS_MERGING = true;
 constexpr bool ALLOW_HDR = NRIF_PLATFORM == NRIF_WINDOWS && NRD_MODE < OCCLUSION; // use "WIN + ALT + B" to switch HDR mode
 constexpr bool USE_LOW_PRECISION_FP_FORMATS = true;                               // saves a bit of memory and performance
-constexpr uint8_t DLSS_PRESET = 13; // preset M(13) (expensive, correct specular tracking, default preset is broken), the alternative is F(6) (CNN, correct specular tracking)
+constexpr uint8_t DLSS_PRESET = 13;                                               // preset M(13) (expensive, correct specular tracking, default preset is broken), the alternative is F(6) (CNN, correct specular tracking)
 constexpr int32_t MAX_HISTORY_FRAME_NUM = (int32_t)std::min(60u, std::min(nrd::REBLUR_MAX_HISTORY_FRAME_NUM, nrd::RELAX_MAX_HISTORY_FRAME_NUM));
 constexpr uint32_t TEXTURES_PER_MATERIAL = 4;
 constexpr uint32_t MAX_TEXTURE_TRANSITIONS_NUM = 32;
@@ -713,7 +713,7 @@ private:
     uint2 m_RenderResolution = {};
     nri::BufferOffset m_WorldTlasDataLocation = {};
     nri::BufferOffset m_LightTlasDataLocation = {};
-    uint32_t m_GlobalConstantBufferOffset = 0;
+    uint64_t m_GlobalConstantBufferOffset = 0;
     uint32_t m_FramesSinceHistoryReset = 0;
     uint32_t m_OpaqueObjectsNum = 0;
     uint32_t m_TransparentObjectsNum = 0;
@@ -1828,7 +1828,7 @@ void Sample::PrepareFrame(uint32_t frameIndex) {
 
                     ImGui::PushID("TESTS");
                     if (isUnfolded) {
-                    const float buttonWidth = 27.0f;
+                        const float buttonWidth = 27.0f;
 
                         char s[64];
                         std::string sceneName = std::string(utils::GetFileName(m_SceneFile));
@@ -3166,6 +3166,7 @@ void Sample::CreateDescriptorSets() {
         GetStorageDescriptor(Texture::Unfiltered_Translucency),
         GetStorageDescriptor(Texture::Unfiltered_Diff),
         GetStorageDescriptor(Texture::Unfiltered_Spec),
+        GetStorageDescriptor(Texture::RRGuide_SpecHitDistance),
 #if (NRD_MODE == SH)
         GetStorageDescriptor(Texture::Unfiltered_DiffSh),
         GetStorageDescriptor(Texture::Unfiltered_SpecSh),
@@ -3202,6 +3203,9 @@ void Sample::CreateDescriptorSets() {
         GetStorageDescriptor(Texture::Composed),
         GetStorageDescriptor(Texture::Mv),
         GetStorageDescriptor(Texture::Normal_Roughness),
+        GetStorageDescriptor(Texture::RRGuide_SpecHitDistance),
+        GetStorageDescriptor(Texture::ViewZ),
+        GetStorageDescriptor(Texture::BaseColor_Metalness),
     };
 
     const nri::Descriptor* Final_Textures[] = {
@@ -3218,7 +3222,6 @@ void Sample::CreateDescriptorSets() {
     const nri::Descriptor* DlssBefore_Textures[] = {
         GetDescriptor(Texture::Normal_Roughness),
         GetDescriptor(Texture::BaseColor_Metalness),
-        GetDescriptor(Texture::Unfiltered_Spec),
         GetDescriptor(Texture::Mv),
     };
 
@@ -3226,7 +3229,6 @@ void Sample::CreateDescriptorSets() {
         GetStorageDescriptor(Texture::ViewZ),
         GetStorageDescriptor(Texture::RRGuide_DiffAlbedo),
         GetStorageDescriptor(Texture::RRGuide_SpecAlbedo),
-        GetStorageDescriptor(Texture::RRGuide_SpecHitDistance),
         GetStorageDescriptor(Texture::RRGuide_Normal_Roughness),
         GetStorageDescriptor(Texture::Unfiltered_Diff), // reuse after denoising for filtered upscaler MVs
     };
@@ -3264,7 +3266,7 @@ void Sample::CreateDescriptorSets() {
     };
 
     // Allocate and update everything in one go
-    NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::SharcUpdatePing), 2, 0));    // and pong
+    NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::SharcUpdatePing), 2, 0)); // and pong
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ImportanceTemporalPing), 2, 0));
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ConfidenceBlurFirstPing), 2, 0));
     NRI_ABORT_ON_FAILURE(NRI.AllocateDescriptorSets(*m_DescriptorPool, *m_PipelineLayout, SET_OTHER, &Get(DescriptorSet::ConfidenceBlurPing), 2, 0)); // and pong
@@ -4176,6 +4178,7 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             {Texture::Unfiltered_Translucency, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             {Texture::Unfiltered_Diff, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             {Texture::Unfiltered_Spec, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+            {Texture::RRGuide_SpecHitDistance, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             {Texture::Debug, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
 #if (NRD_MODE == SH)
             {Texture::Unfiltered_DiffSh, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
@@ -4327,6 +4330,10 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             {Texture::Composed, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             {Texture::Mv, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             {Texture::Normal_Roughness, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+            {Texture::RRGuide_SpecHitDistance, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+            {Texture::ViewZ, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+            {Texture::BaseColor_Metalness, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
+            {Texture::Debug, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
         };
 
         nri::BarrierDesc transitionBarriers = {nullptr, 0, nullptr, 0, optimizedTransitions.data(), BuildOptimizedTransitions(transitions, helper::GetCountOf(transitions), optimizedTransitions)};
@@ -4372,14 +4379,12 @@ void Sample::RenderFrame(uint32_t frameIndex) {
                 // Input
                 {Texture::Normal_Roughness, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
                 {Texture::BaseColor_Metalness, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
-                {Texture::Unfiltered_Spec, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
                 {Texture::Mv, {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE}},
                 // Output
                 {upscalerMv, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
                 {Texture::ViewZ, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
                 {Texture::RRGuide_DiffAlbedo, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
                 {Texture::RRGuide_SpecAlbedo, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
-                {Texture::RRGuide_SpecHitDistance, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
                 {Texture::RRGuide_Normal_Roughness, {nri::AccessBits::SHADER_RESOURCE_STORAGE, nri::Layout::SHADER_RESOURCE_STORAGE}},
             };
             nri::BarrierDesc transitionBarriers = {nullptr, 0, nullptr, 0, optimizedTransitions.data(), BuildOptimizedTransitions(transitions, helper::GetCountOf(transitions), optimizedTransitions)};
@@ -4429,7 +4434,12 @@ void Sample::RenderFrame(uint32_t frameIndex) {
                 dispatchUpscaleDesc.guides.denoiser.normalRoughness = {Get(Texture::RRGuide_Normal_Roughness), GetDescriptor(Texture::RRGuide_Normal_Roughness)};
                 dispatchUpscaleDesc.guides.denoiser.specularMvOrHitT = {Get(Texture::RRGuide_SpecHitDistance), GetDescriptor(Texture::RRGuide_SpecHitDistance)};
 
-                memcpy(&dispatchUpscaleDesc.settings.dlrr.worldToViewMatrix, &m_Camera.state.mWorldToView, sizeof(m_Camera.state.mWorldToView));
+                // RR needs a fixed world origin across frames to derive camera motion
+                float4x4 worldToView = m_Camera.state.mWorldToView;
+                if (CAMERA_RELATIVE)
+                    worldToView.PreTranslation(-float3(m_Camera.state.globalPosition));
+
+                memcpy(&dispatchUpscaleDesc.settings.dlrr.worldToViewMatrix, &worldToView, sizeof(worldToView));
                 memcpy(&dispatchUpscaleDesc.settings.dlrr.viewToClipMatrix, &m_Camera.state.mViewToClip, sizeof(m_Camera.state.mViewToClip));
 
                 NRI.CmdDispatchUpscale(commandBuffer, *m_DLRR, dispatchUpscaleDesc);
