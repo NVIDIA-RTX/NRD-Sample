@@ -2933,10 +2933,8 @@ void Sample::CreateResourcesAndDescriptors(nri::Format swapChainFormat) {
             break;
     }
 
-#if (NRD_MODE == OCCLUSION) // TODO: DLSS doesn't support R16 UNORM/SNORM
-    const nri::Format dataFormat = m_DlssQuality != -1 ? nri::Format::R16_SFLOAT : nri::Format::R16_UNORM;
-#elif (NRD_MODE == DIRECTIONAL_OCCLUSION)
-    const nri::Format dataFormat = m_DlssQuality != -1 ? nri::Format::RGBA16_SFLOAT : nri::Format::RGBA16_SNORM;
+#if (NRD_MODE == OCCLUSION)
+    constexpr nri::Format dataFormat = nri::Format::R16_SFLOAT;
 #else
     constexpr nri::Format dataFormat = nri::Format::RGBA16_SFLOAT;
 #endif

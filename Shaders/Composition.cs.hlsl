@@ -118,8 +118,8 @@ void main( int2 pixelPos : SV_DispatchThreadID )
         }
 
         // ( Optional ) AO / SO
-        diff.w = diffSg.normHitDist;
-        spec.w = specSg.normHitDist;
+        diff.w = diffSg.special;
+        spec.w = specSg.special;
 
     // Decode OCCLUSION mode outputs
     #elif( NRD_MODE == OCCLUSION )
@@ -161,14 +161,20 @@ void main( int2 pixelPos : SV_DispatchThreadID )
         }
         else
         {
-            diff = REBLUR_BackEnd_UnpackRadianceAndNormHitDist( diff );
-            spec = REBLUR_BackEnd_UnpackRadianceAndNormHitDist( spec );
+            diff = REBLUR_BackEnd_UnpackRadiance( diff );
+            spec = REBLUR_BackEnd_UnpackRadiance( spec );
         }
     #endif
 
-    // ( Optional ) RELAX doesn't support AO / SO
-    if( gDenoiserType == DENOISER_RELAX )
+    if( gDenoiserType != DENOISER_RELAX )
     {
+        // Convert REBLUR compressed distances to AO / SO
+        diff.w = REBLUR_BackEnd_UnpackOcclusion( diff.w );
+        spec.w = REBLUR_BackEnd_UnpackOcclusion( spec.w );
+    }
+    else
+    {
+        // Unsupported in RELAX
         diff.w = 1.0 / Math::Pi( 1.0 );
         spec.w = 1.0 / Math::Pi( 1.0 );
     }

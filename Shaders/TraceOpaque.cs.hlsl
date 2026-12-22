@@ -666,10 +666,10 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
 
             TraceOpaqueResult result = TraceOpaque( geometryProps0, materialProps0, pixelPos, path, mirrorMatrix, Lpsr, isDiffusePath );
 
-            // Normalize only REBLUR hit distances before averaging, using the actual PSR surface rather than the virtual guide
+            // Compress only REBLUR hit distances before averaging, using the actual PSR surface rather than the virtual guide
             float hitDist = result.accumulatedHitDist;
             if( !gRR && gDenoiserType != DENOISER_RELAX )
-                hitDist = REBLUR_FrontEnd_GetNormHitDist( result.accumulatedHitDist, hitDistViewZ, gHitDistSettings.xyz, isDiffusePath ? 1.0 : materialProps0.roughness );
+                hitDist = REBLUR_FrontEnd_CompressHitDist( result.accumulatedHitDist, hitDistViewZ, gHitDistSettings.xyz, isDiffusePath ? 1.0 : materialProps0.roughness );
 
             // Accumulate diffuse and specular separately for denoising
             if( !USE_SANITIZATION || NRD_IsValidRadiance( result.radiance ) )
@@ -779,8 +779,8 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
         #elif( NRD_MODE == DIRECTIONAL_OCCLUSION )
             outDiff = REBLUR_FrontEnd_PackDirectionalOcclusion( diffDirection, diffHitDist, USE_SANITIZATION );
         #else
-            outDiff = REBLUR_FrontEnd_PackRadianceAndNormHitDist( diffRadiance, diffHitDist, USE_SANITIZATION );
-            outSpec = REBLUR_FrontEnd_PackRadianceAndNormHitDist( specRadiance, specHitDist, USE_SANITIZATION );
+            outDiff = REBLUR_FrontEnd_PackRadianceAndCompressedHitDist( diffRadiance, diffHitDist, USE_SANITIZATION );
+            outSpec = REBLUR_FrontEnd_PackRadianceAndCompressedHitDist( specRadiance, specHitDist, USE_SANITIZATION );
         #endif
         }
 
