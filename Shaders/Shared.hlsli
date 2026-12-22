@@ -37,7 +37,7 @@
 #define USE_IS_VISIBILITY                   0 // extra visibility rays for specular and hair importance sampling
 #define USE_IS_BASE_INTENSITY_FROM_SHARC    ( 0 && USE_SHARC ) // replace estimation with a cached illumination estimate
 #define USE_AO_FOR_LAST_BOUNCE              0 // apply a simple AO estimation to SHARC data for the last bounce
-#define USE_BLUE_NOISE_FOR_RADIANCE         ( 0 && !gRR && gDenoiserType != DENOISER_REFERENCE ) // helps to reduce residual boiling, but worsens IQ due to limited coverage of all possible directions
+#define USE_BLUE_NOISE_FOR_RAY_GENERATION   ( 0 && !gRR && gDenoiserType != DENOISER_REFERENCE ) // helps to reduce residual boiling, but worsens IQ due to limited coverage of all possible directions
 
 //=============================================================================================
 // CONSTANTS

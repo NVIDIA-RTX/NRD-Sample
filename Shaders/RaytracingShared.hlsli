@@ -852,6 +852,10 @@ bool TraceGlass( inout GeometryProps geometryProps, inout TracePayload payload, 
 {
     uint bounceMaxNum = isDirectTracing ? PT_GLASS_DIRECT_BOUNCES_NUM : PT_GLASS_INDIRECT_BOUNCES_NUM;
     float entryCurvature = -1.0;
+    float pathWeight = 1.0;
+    float3 primaryV = geometryProps.V;
+    float primaryNoV = abs( dot( geometryProps.N, primaryV ) );
+    float invSqPrimaryNoV = 1.0 / max( primaryNoV * primaryNoV, 1e-6 );
 
     [loop]
     for( uint bounce = 1; bounce <= bounceMaxNum; bounce++ )
@@ -879,29 +883,52 @@ bool TraceGlass( inout GeometryProps geometryProps, inout TracePayload payload, 
         float curvature = geometryProps.curvature;
         if( isDirectTracing )
         {
-            // Estimate reflection reliability and refraction focusing
-            float q = curvature * length( geometryProps.X );
-            float surfaceConfidence = 0.0;
+            // Estimate both reflection and transmission influence from the same geometry
+            float distance = length( geometryProps.X - gCameraGlobalPos.xyz * ( 1.0 - gCameraGlobalPos.w ) );
 
-            if( isReflection )
+            float reflectionQ = curvature * distance;
+            float NoT = Math::Sqrt01( 1.0 - payload.eta * payload.eta * ( 1.0 - NoV * NoV ) );
+            float refractionPower = abs( NoT - payload.eta * NoV ) * rsqrt( max( NoV * NoT, 1e-6 ) );
+            float transmissionQ = reflectionQ * ( refractionPower / max( abs( 1.0 - payload.eta ), 1e-6 ) );
+            float lens = 0.0;
+            if( payload.eta > 1.0 )
+                lens = ( 1.0 - 1.0 / payload.eta ) * transmissionQ * saturate( curvature * geometryProps.hitT );
+
+            // Favor surface motion at silhouettes and account for focusing inside glass
+            float grazing = ( 1.0 - NoV ) * ( 1.0 - NoV );
+            float2 t = float2( reflectionQ, transmissionQ ) * grazing * grazing;
+            float2 confidence = t / max( NoV * NoV * NoV * NoV + float2( t.x, transmissionQ ), 1e-6 );
+            confidence.y = max( confidence.y, lens / ( 1.0 + lens ) );
+
+            float surfaceConfidence = isReflection ? confidence.x : confidence.y;
+            float reflectionConfidence = isReflection ? 1.0 : 0.0;
+
+            // Smoothly average later reflection and transmission weights regardless of the sampled event to minimize noise in the guides
+            if( bounce > 1 ) // the primary event is split explicitly
             {
-                float w = bounce == 1 ? 1.0 : F;
-                glassMotion.reflectionWeight = max( glassMotion.reflectionWeight, w );
-                entryCurvature = -1.0;
+                surfaceConfidence = confidence.x * F + confidence.y * ( 1.0 - F );
+                float3 reflectedV = reflect( geometryProps.V, geometryProps.N );
+                float turn = saturate( 0.5 * ( 1.0 - dot( primaryV, reflectedV ) ) * invSqPrimaryNoV );
+                reflectionConfidence = F * turn;
             }
+
+            glassMotion.reflectionWeight += ( 1.0 - glassMotion.reflectionWeight ) * pathWeight * reflectionConfidence;
+
+            // Accumulate surface influence at its focused distance
+            float w = ( 1.0 - glassMotion.surfaceWeight ) * pathWeight * saturate( surfaceConfidence );
+            glassMotion.surfaceWeight += w;
+            glassMotion.weightedSurfaceDistance += w * payload.accumulatedHitDist;
+
+            // Event sampling already accounts for Fresnel probabilities. Count them again to suppress unnecessary noise
+            // from later contributions reached through events with low probability
+            if( bounce > 1 )
+                pathWeight *= isReflection ? F : 1.0 - F;
+
+            // Update curvature along the sampled path
+            if( isReflection )
+                entryCurvature = -1.0;
             else
             {
-                float NoT = Math::Sqrt01( 1.0 - payload.eta * payload.eta * ( 1.0 - NoV * NoV ) );
-                float refractionPower = abs( NoT - payload.eta * NoV ) * rsqrt( max( NoV * NoT, 1e-6 ) );
-                q *= refractionPower / max( abs( 1.0 - payload.eta ), 1e-6 );
-
-                // Estimate surface influence from distance traveled inside glass
-                if( payload.eta > 1.0 )
-                {
-                    float lens = ( 1.0 - 1.0 / payload.eta ) * q * saturate( curvature * geometryProps.hitT );
-                    surfaceConfidence = lens / ( 1.0 + lens );
-                }
-
                 curvature *= 0.5 * refractionPower;
 
                 // Cancel opposing transmission curvature in the thin limit
@@ -913,17 +940,6 @@ bool TraceGlass( inout GeometryProps geometryProps, inout TracePayload payload, 
                 }
                 entryCurvature = payload.eta < 1.0 ? curvature : -1.0;
             }
-
-            // Favor surface motion at silhouettes, limit transmission motion's pull away from background motion
-            float grazing = ( 1.0 - NoV ) * ( 1.0 - NoV );
-            float t = q * grazing * grazing;
-            float w = t / max( NoV * NoV * NoV * NoV + ( isReflection ? t : q ), 1e-6 );
-            surfaceConfidence = max( surfaceConfidence, w );
-
-            // Accumulate surface influence at its focused depth
-            w = ( 1.0 - glassMotion.surfaceWeight ) * surfaceConfidence;
-            glassMotion.surfaceWeight += w;
-            glassMotion.weightedSurfaceDistance += w * payload.accumulatedHitDist;
         }
 
         float3 Xoffset, ray;
@@ -1019,7 +1035,7 @@ float3 GenerateRayAndUpdateThroughput( inout GeometryProps geometryProps, inout 
 {
     bool isHair = RTXCR_INTEGRATION && ( flags & GR_HAIR ) != 0 && geometryProps.Has( FLAG_HAIR );
     bool isTransmission = USE_TRANSLUCENCY && geometryProps.Has( FLAG_LEAF ) && isDiffuse && Rng::Hash::GetFloat( ) < PT_LEAF_TRANSLUCENCY; // white noise is fine here
-    bool useBlueNoise = ( flags & GR_ALLOW_BN ) != 0 && USE_BLUE_NOISE_FOR_RADIANCE;
+    bool useBlueNoise = ( flags & GR_ALLOW_BN ) != 0 && USE_BLUE_NOISE_FOR_RAY_GENERATION;
 
     if( !isHair && !isDiffuse )
         materialProps.N = GetSpecularSamplingNormal( geometryProps.V, materialProps.N, geometryProps.N );

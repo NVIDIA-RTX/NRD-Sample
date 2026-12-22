@@ -20,10 +20,11 @@ NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float2>, gOut_ShadowData, u, 7, 
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Shadow_Translucency, u, 8, SET_OTHER );
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Diff, u, 9, SET_OTHER );
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Spec, u, 10, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float>, gOut_SpecHitDistance, u, 11, SET_OTHER );
 
 #if( NRD_MODE == SH )
-NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_DiffSh, u, 11, SET_OTHER );
-NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_SpecSh, u, 12, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_DiffSh, u, 12, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_SpecSh, u, 13, SET_OTHER );
 #endif
 
 float4 GetRadianceFromPreviousFrame( GeometryProps geometryProps, MaterialProps materialProps, uint2 pixelPos )
@@ -412,6 +413,10 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
         // Early out
         if( geometryProps0.IsMiss( ) )
         {
+            [branch]
+            if( gRR )
+                gOut_SpecHitDistance[ pixelPos ] = NRD_FP16_MAX;
+
         #if( USE_INF_STRESS_TEST == 1 )
             WriteResult( pixelPos, GARBAGE, GARBAGE, GARBAGE, GARBAGE );
         #endif
@@ -535,9 +540,9 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
         float hitDistViewZ = Geometry::AffineTransform( gWorldToView, geometryProps0.X ).z;
         result = TraceOpaque( geometryProps0, materialProps0, pixelPos, mirrorMatrix, Lpsr, isDiffusePath );
 
-        // Normalize hit distance for REBLUR using the actual PSR surface, not the virtual guide
-        if( gDenoiserType != DENOISER_RELAX )
-            result.accumulatedHitDist = REBLUR_FrontEnd_GetNormHitDist( result.accumulatedHitDist, hitDistViewZ, gHitDistSettings.xyz, isDiffusePath ? 1.0 : materialProps0.roughness );
+        // Compress only REBLUR hit distance using the actual PSR surface rather than the virtual guide
+        if( !gRR && gDenoiserType != DENOISER_RELAX )
+            result.accumulatedHitDist = REBLUR_FrontEnd_CompressHitDist( result.accumulatedHitDist, hitDistViewZ, gHitDistSettings.xyz, isDiffusePath ? 1.0 : materialProps0.roughness );
 
         if( USE_SANITIZATION && !NRD_IsValidRadiance( result.radiance ) )
         {
@@ -545,6 +550,11 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
             result.accumulatedHitDist = 0;
         }
     #endif
+
+        // RR consumes unnormalized world-space distance from the selected specular path
+        [branch]
+        if( gRR )
+            gOut_SpecHitDistance[ pixelPos ] = isDiffusePath ? 0.0 : min( result.accumulatedHitDist, NRD_FP16_MAX );
 
         // Material de-modulation ( remove material factors for NRD )
         float3 demodulatedRadiance = result.radiance / ( isDiffusePath ? diffFactor0 : specFactor0 );
@@ -582,7 +592,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
         #if( NRD_MODE == SH )
             outRadiance = REBLUR_FrontEnd_PackSh( demodulatedRadiance, result.accumulatedHitDist, result.direction, outSh, USE_SANITIZATION );
         #else
-            outRadiance = REBLUR_FrontEnd_PackRadianceAndNormHitDist( demodulatedRadiance, result.accumulatedHitDist, USE_SANITIZATION );
+            outRadiance = REBLUR_FrontEnd_PackRadianceAndCompressedHitDist( demodulatedRadiance, result.accumulatedHitDist, USE_SANITIZATION );
         #endif
         }
 

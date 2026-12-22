@@ -126,8 +126,8 @@ void main( int2 pixelPos : SV_DispatchThreadID )
         }
         else
         {
-            diff = REBLUR_BackEnd_UnpackRadianceAndNormHitDist( diff );
-            spec = REBLUR_BackEnd_UnpackRadianceAndNormHitDist( spec );
+            diff = REBLUR_BackEnd_UnpackRadiance( diff );
+            spec = REBLUR_BackEnd_UnpackRadiance( spec );
         }
     #endif
 

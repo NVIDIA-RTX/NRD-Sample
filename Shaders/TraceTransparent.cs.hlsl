@@ -10,7 +10,10 @@ NRI_RESOURCE( Texture2D<float4>, gIn_ComposedSpec_ViewZ, t, 1, SET_OTHER );
 // Outputs
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float3>, gOut_Composed, u, 0, SET_OTHER );
 NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gInOut_Mv, u, 1, SET_OTHER );
-NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gOut_Normal_Roughness, u, 2, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gInOut_Normal_Roughness, u, 2, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float>, gInOut_SpecHitDistance, u, 3, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float>, gInOut_ViewZ, u, 4, SET_OTHER );
+NRI_FORMAT("unknown") NRI_RESOURCE( RWTexture2D<float4>, gInOut_BaseColor_Metalness, u, 5, SET_OTHER );
 
 //========================================================================================
 // TRACE TRANSPARENT
@@ -46,13 +49,6 @@ float4 TraceTransparent( TraceTransparentDesc desc, out GlassMotion glassMotion 
     float coneAngle = GetConeAngleFromRoughness( geometryProps.mip, 0.0 ).y;
     float seed = Sequence::Bayer4x4( desc.pixelPos, gFrameIndex );
     bool isReflection = TraceGlass( geometryProps, payload, desc.isReflection, coneAngle, seed, true, glassMotion );
-
-    // Normalize the net turn by a flat reflection; forward transmission favors opaque motion
-    if( !desc.isReflection )
-    {
-        float NoV = abs( dot( desc.geometryProps.N, desc.geometryProps.V ) );
-        glassMotion.reflectionWeight *= saturate( 0.5 * ( 1.0 - dot( desc.geometryProps.V, geometryProps.V ) ) / max( NoV * NoV, 1e-6 ) );
-    }
 
     MaterialProps materialProps = GetMaterialProps( geometryProps );
 
@@ -241,31 +237,78 @@ void main( int2 pixelPos : SV_DispatchThreadID )
 
     if( geometryPropsT.Has( FLAG_TRANSPARENT ) )
     {
-        // Patch guides for RR
-        [branch]
-        if( gRR )
-            gOut_Normal_Roughness[ pixelPos ] = NRD_FrontEnd_PackNormalAndRoughness( geometryPropsT.N, 0.0, 0 );
-
         // Split primary reflection and transmission to reduce noise
         desc.isReflection = true;
         GlassMotion reflectionMotion;
         float4 reflection = TraceTransparent( desc, reflectionMotion );
-        reflectionMv.z = Color::Luminance( reflection.xyz );
+        reflectionMv.z = Color::Luminance( reflection.xyz ) + 1e-15;
         reflectionMv.xy = GetGlassMotion( reflectionMotion, reflection.w, geometryPropsT, motion.xy );
         reflectionMv.xy *= reflectionMv.z;
 
         desc.isReflection = false;
         GlassMotion transmissionMotion;
         float4 transmission = TraceTransparent( desc, transmissionMotion );
-        transmissionMv.z = Color::Luminance( transmission.xyz );
+        transmissionMv.z = Color::Luminance( transmission.xyz ) + 1e-15;
         transmissionMv.xy = GetGlassMotion( transmissionMotion, transmission.w, geometryPropsT, motion.xy );
         transmissionMv.xy *= transmissionMv.z;
 
         Lsum *= reflection.xyz + transmission.xyz;
 
         // TAA needs the nearest visible glass or PSR viewZ, with the negative mask preserved
-        glassViewZ = abs( Geometry::AffineTransform( gWorldToView, geometryPropsT.X ).z );
+        float glassZ = Geometry::AffineTransform( gWorldToView, geometryPropsT.X ).z;
+        glassViewZ = abs( glassZ );
         motion.w = -min( abs( viewZAndTaaMask ), glassViewZ * FP16_VIEWZ_SCALE );
+
+        // Patch guides for RR
+        [branch]
+        if( gRR )
+        {
+            // Use primary glass Fresnel to keep reflected lighting out of the guide weights
+            float eta = BRDF::IOR::Air / BRDF::IOR::Glass;
+            float NoV = saturate( abs( dot( desc.geometryProps.N, desc.geometryProps.V ) ) );
+            float F = BRDF::FresnelTerm_Dielectric( eta, NoV );
+            float2 pathWeight = float2( F, 1.0 - F );
+
+            float2 reflectionWeight = float2( reflectionMotion.reflectionWeight, transmissionMotion.reflectionWeight );
+            float2 surfaceWeight = float2( reflectionMotion.surfaceWeight, transmissionMotion.surfaceWeight );
+            float2 weightedSurfaceDist = float2( reflectionMotion.weightedSurfaceDistance, transmissionMotion.weightedSurfaceDistance );
+
+            float2 virtualWeight = reflectionWeight * ( 1.0 - surfaceWeight );
+            float2 glassInfluence = virtualWeight + surfaceWeight;
+
+            // The surface distance is already weighted during glass tracing
+            float2 virtualDist = float2( reflection.w, transmission.w );
+            float hitDistBackground = gInOut_SpecHitDistance[ pixelPos ];
+            float2 hitDist = hitDistBackground * ( 1.0 - glassInfluence ) + virtualDist * virtualWeight + weightedSurfaceDist;
+            float glassHitDist = hitDist.x * pathWeight.x + hitDist.y * pathWeight.y;
+
+            // Reflection and surface motion use the glass primary guides; refraction retains the background
+            float glassWeight = saturate( glassInfluence.x * pathWeight.x + glassInfluence.y * pathWeight.y );
+            float backgroundZ = gInOut_ViewZ[ pixelPos ];
+            float3 N = geometryPropsT.N;
+            float roughness = 0.0;
+            float4 baseColorMetalness = 0.0;
+
+            // Sky has no opaque surface guides to blend with
+            if( abs( backgroundZ ) != INF )
+            {
+                float4 normalAndRoughness = NRD_FrontEnd_UnpackNormalAndRoughness( gInOut_Normal_Roughness[ pixelPos ] );
+
+                N = _NRD_SafeNormalize( lerp( normalAndRoughness.xyz, N, glassWeight ) );
+                roughness = lerp( normalAndRoughness.w, 0.0, glassWeight );
+                glassZ = lerp( backgroundZ, glassZ, glassWeight );
+
+                // Storage views expose sRGB base color without automatic linearization
+                float4 baseColorMetalnessBackground = gInOut_BaseColor_Metalness[ pixelPos ];
+                baseColorMetalnessBackground.xyz = Color::FromSrgb( baseColorMetalnessBackground.xyz );
+                baseColorMetalness = lerp( baseColorMetalnessBackground, baseColorMetalness, glassWeight );
+            }
+
+            gInOut_SpecHitDistance[ pixelPos ] = clamp( glassHitDist, 0.0, NRD_FP16_MAX );
+            gInOut_Normal_Roughness[ pixelPos ] = NRD_FrontEnd_PackNormalAndRoughness( N, roughness, 0 );
+            gInOut_ViewZ[ pixelPos ] = glassZ;
+            gInOut_BaseColor_Metalness[ pixelPos ] = float4( Color::ToSrgb( baseColorMetalness.xyz ), baseColorMetalness.w );
+        }
     }
     else
     {
