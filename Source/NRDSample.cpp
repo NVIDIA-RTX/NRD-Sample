@@ -300,7 +300,7 @@ struct Settings {
     bool adaptiveAccumulation = true;
     bool usePrevFrame = true;
     bool windowAlignment = true;
-    bool boost = false;
+    bool unused = false;
     bool SR = false;
     bool RR = false;
     bool confidence = true;
@@ -1586,11 +1586,6 @@ void Sample::PrepareFrame(uint32_t frameIndex) {
 
                             ImGui::Checkbox("Anti-firefly", &m_ReblurSettings.enableAntiFirefly);
 
-                            if (m_Settings.SHARC && m_Settings.adaptiveAccumulation) {
-                                ImGui::SameLine();
-                                ImGui::Checkbox("SHARC boost", &m_Settings.boost);
-                            }
-
                             ImGui::BeginDisabled(m_Settings.adaptiveAccumulation);
                             ImGui::SliderInt2("Accumulation (frames)", &m_Settings.maxAccumulatedFrameNum, 0, MAX_HISTORY_FRAME_NUM, "%d");
 #if (NRD_MODE != OCCLUSION)
@@ -1660,11 +1655,6 @@ void Sample::PrepareFrame(uint32_t frameIndex) {
                             ImGui::PopStyleColor();
 
                             ImGui::Checkbox("Anti-firefly", &m_RelaxSettings.enableAntiFirefly);
-
-                            if (m_Settings.SHARC) {
-                                ImGui::SameLine();
-                                ImGui::Checkbox("SHARC boost", &m_Settings.boost);
-                            }
 
                             ImGui::BeginDisabled(m_Settings.adaptiveAccumulation);
                             ImGui::SliderInt2("Accumulation (frames)", &m_Settings.maxAccumulatedFrameNum, 0, MAX_HISTORY_FRAME_NUM, "%d");
@@ -2201,8 +2191,7 @@ void Sample::PrepareFrame(uint32_t frameIndex) {
         fps = min(fps, 121.0f);
 
         // REBLUR / RELAX
-        float accumulationTime = ACCUMULATION_TIME * ((m_Settings.boost && m_Settings.SHARC) ? 0.667f : 1.0f);
-        int32_t maxAccumulatedFrameNum = min(max(nrd::GetMaxAccumulatedFrameNum(accumulationTime, fps), 1u), m_FramesSinceHistoryReset);
+        int32_t maxAccumulatedFrameNum = min(max(nrd::GetMaxAccumulatedFrameNum(ACCUMULATION_TIME, fps), 1u), m_FramesSinceHistoryReset);
 
         m_Settings.maxAccumulatedFrameNum = min(maxAccumulatedFrameNum, MAX_HISTORY_FRAME_NUM);
         m_Settings.maxFastAccumulatedFrameNum = m_Settings.maxAccumulatedFrameNum / 5;
