@@ -334,8 +334,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
 
     float3x3 mirrorMatrix = Geometry::GetMirrorMatrix( 0 ); // identity
     float3 psrThroughput = 1.0;
-    float3 Xvirtual;
-    float viewZAndTaaMask0;
+    float viewZ;
     bool hasPsr;
     {
         float accumulatedHitDist = 0.0;
@@ -344,10 +343,8 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
 
         float3 X0 = geometryProps0.X;
         float3 V0 = geometryProps0.V;
-        float viewZ0 = Geometry::AffineTransform( gWorldToView, geometryProps0.X ).z;
 
         bool isTaa5x5 = geometryProps0.Has( FLAG_HAIR | FLAG_SKIN ) || geometryProps0.IsMiss( ); // switched TAA to "higher quality & slower response" mode
-        viewZAndTaaMask0 = abs( viewZ0 ) * FP16_VIEWZ_SCALE * ( isTaa5x5 ? -1.0 : 1.0 );
 
         [loop]
         while( bounceNum && !geometryProps0.IsMiss( ) && IsDelta( materialProps0 ) )
@@ -383,8 +380,23 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
             bounceNum--;
         }
 
-        Xvirtual = X0 - V0 * accumulatedHitDist;
         hasPsr = bounceNum != PT_PSR_BOUNCES_NUM;
+
+        // Motion
+        float viewZ0 = Geometry::AffineTransform( gWorldToView, X0 ).z; // before PSR
+        float viewZAndTaaMask0 = abs( viewZ0 ) * FP16_VIEWZ_SCALE * ( isTaa5x5 ? -1.0 : 1.0 );
+
+        float3 Xvirtual = X0 - V0 * accumulatedHitDist;
+        float3 XvirtualPrev = Xvirtual + geometryProps0.Xprev - geometryProps0.X;
+        float3 motion = GetMotion( Xvirtual, XvirtualPrev );
+
+        gOut_Mv[ pixelPos ] = float4( motion, viewZAndTaaMask0 ); // IMPORTANT: viewZ before PSR needed for glass
+
+        // ViewZ
+        viewZ = Geometry::AffineTransform( gWorldToView, Xvirtual ).z;
+        viewZ = geometryProps0.IsMiss( ) ? Math::Sign( viewZ ) * INF : viewZ;
+
+        gOut_ViewZ[ pixelPos ] = viewZ;
     }
 
     //================================================================================================================================================================================
@@ -395,18 +407,6 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
     float3 Xshadow;
     float3 Ldirect;
     {
-        // Motion
-        float3 XvirtualPrev = Xvirtual + geometryProps0.Xprev - geometryProps0.X;
-        float3 motion = GetMotion( Xvirtual, XvirtualPrev );
-
-        gOut_Mv[ pixelPos ] = float4( motion, viewZAndTaaMask0 ); // IMPORTANT: keep viewZ before PSR ( needed for glass )
-
-        // ViewZ
-        float viewZ = Geometry::AffineTransform( gWorldToView, Xvirtual ).z;
-        viewZ = geometryProps0.IsMiss( ) ? Math::Sign( viewZ ) * INF : viewZ;
-
-        gOut_ViewZ[ pixelPos ] = viewZ;
-
         // Emission
         gOut_DirectEmission[ pixelPos ] = materialProps0.Lemi * psrThroughput;
 
@@ -537,12 +537,11 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
     #if( USE_SHARC_DEBUG != 0 )
         result.radiance = GetSharcDebugColor( geometryProps0, materialProps0 );
     #else
-        float hitDistViewZ = Geometry::AffineTransform( gWorldToView, geometryProps0.X ).z;
         result = TraceOpaque( geometryProps0, materialProps0, pixelPos, mirrorMatrix, Lpsr, isDiffusePath );
 
-        // Compress only REBLUR hit distance using the actual PSR surface rather than the virtual guide
+        // Normalize only REBLUR hit distance using the virtual guide depth supplied to NRD
         if( !gRR && gDenoiserType != DENOISER_RELAX )
-            result.accumulatedHitDist = REBLUR_FrontEnd_CompressHitDist( result.accumulatedHitDist, hitDistViewZ, gHitDistSettings.xyz, isDiffusePath ? 1.0 : materialProps0.roughness );
+            result.accumulatedHitDist = REBLUR_FrontEnd_GetNormHitDist( result.accumulatedHitDist, viewZ, gHitDistSettings.xyz, isDiffusePath ? 1.0 : materialProps0.roughness, false );
 
         if( USE_SANITIZATION && !NRD_IsValidRadiance( result.radiance ) )
         {
@@ -592,7 +591,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
         #if( NRD_MODE == SH )
             outRadiance = REBLUR_FrontEnd_PackSh( demodulatedRadiance, result.accumulatedHitDist, result.direction, outSh, USE_SANITIZATION );
         #else
-            outRadiance = REBLUR_FrontEnd_PackRadianceAndCompressedHitDist( demodulatedRadiance, result.accumulatedHitDist, USE_SANITIZATION );
+            outRadiance = REBLUR_FrontEnd_PackRadianceAndNormHitDist( demodulatedRadiance, result.accumulatedHitDist, USE_SANITIZATION );
         #endif
         }
 
