@@ -58,7 +58,7 @@ float3 GetXoffset( float3 X, float3 offsetDir, float amount = PT_BOUNCE_RAY_OFFS
     float viewZ = Geometry::AffineTransform( gWorldToView, X ).z;
     amount *= gUnproject * lerp( abs( viewZ ), 1.0, abs( gOrthoMode ) );
 
-    return X + offsetDir * amount;
+    return X + offsetDir * ( amount + 0.000001 ); // always keep a bare minimum
 }
 
 float3 GetMotion( float3 X, float3 Xprev )
