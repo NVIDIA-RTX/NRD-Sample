@@ -495,12 +495,12 @@ public:
 
             // Diffuse
             resourceSnapshot.SetResource(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, GetNrdResource(Texture::Unfiltered_Diff));
-            resourceSnapshot.SetResource(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, GetNrdResource(Texture::Diff));
+            resourceSnapshot.SetResource(nrd::ResourceType::OUT_DIFF_RADIANCE, GetNrdResource(Texture::Diff));
             resourceSnapshot.SetResource(nrd::ResourceType::IN_DIFF_CONFIDENCE, GetNrdResource(Texture::Gradient_Pong));
 
             // Specular
             resourceSnapshot.SetResource(nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST, GetNrdResource(Texture::Unfiltered_Spec));
-            resourceSnapshot.SetResource(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, GetNrdResource(Texture::Spec));
+            resourceSnapshot.SetResource(nrd::ResourceType::OUT_SPEC_RADIANCE, GetNrdResource(Texture::Spec));
             resourceSnapshot.SetResource(nrd::ResourceType::IN_SPEC_CONFIDENCE, GetNrdResource(Texture::Gradient_Pong));
 
 #if (NRD_MODE == SH)
@@ -1182,8 +1182,6 @@ void Sample::PrepareFrame(uint32_t frameIndex) {
             "Final",
             "Denoised diffuse",
             "Denoised specular",
-            "Diffuse occlusion",
-            "Specular occlusion",
             "Shadow",
             "Base color",
             "Normal",
@@ -2934,9 +2932,9 @@ void Sample::CreateResourcesAndDescriptors(nri::Format swapChainFormat) {
     }
 
 #if (NRD_MODE == OCCLUSION)
-    constexpr nri::Format dataFormat = nri::Format::R16_SFLOAT;
+    constexpr nri::Format dataFormat = nri::Format::R16_SFLOAT; // or "R16_UNORM"
 #else
-    constexpr nri::Format dataFormat = nri::Format::RGBA16_SFLOAT;
+    constexpr nri::Format dataFormat = nri::Format::RGBA16_SFLOAT; // or "RGBA16_SNORM" for directional occlusion
 #endif
 
     constexpr nri::Format taaFormat = nri::Format::RGBA16_SFLOAT; // required for new TAA even in LDR mode (RGBA16_UNORM can't be used)
@@ -3764,7 +3762,7 @@ void Sample::UpdateConstantBuffer(uint32_t frameIndex) {
             minProbability = 1.0f / 16.0f; // this is suboptimal
     }
 
-    uint32_t onScreen = m_Settings.onScreen + (NRD_MODE >= OCCLUSION ? SHOW_AMBIENT_OCCLUSION : 0); // preserve original mapping
+    uint32_t onScreen = m_Settings.onScreen + (NRD_MODE >= OCCLUSION ? SHOW_DENOISED_DIFFUSE : 0);
 
     float project[3];
     float4 frustum;

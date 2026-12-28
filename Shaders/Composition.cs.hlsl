@@ -117,21 +117,17 @@ void main( int2 pixelPos : SV_DispatchThreadID )
             spec.xyz = NRD_SG_ExtractColor( specSg );
         }
 
-        // ( Optional ) AO / SO
-        diff.w = diffSg.special;
-        spec.w = specSg.special;
-
     // Decode OCCLUSION mode outputs
     #elif( NRD_MODE == OCCLUSION )
-        diff.w = diff.x;
-        spec.w = spec.x;
+        diff.xyz = diff.xxx;
+        spec.xyz = spec.xxx;
 
     // Decode DIRECTIONAL_OCCLUSION mode outputs
     #elif( NRD_MODE == DIRECTIONAL_OCCLUSION )
         NRD_SG sg = REBLUR_BackEnd_UnpackDirectionalOcclusion( diff );
 
         // Regain macro-details
-        diff.w = NRD_SG_ResolveDiffuse( sg, N, V, 1.0 ).x; // or NRD_SH_ResolveDiffuse( sg, N ).x
+        diff.xyz = NRD_SG_ResolveDiffuse( sg, N, V, 1.0 ); // or NRD_SH_ResolveDiffuse( sg, N )
 
         // Regain micro-details // TODO: preload N and Z into SMEM
         float3 Ne = NRD_FrontEnd_UnpackNormalAndRoughness( gIn_Normal_Roughness[ pixelPos + int2(  1,  0 ) ] ).xyz;
@@ -146,11 +142,11 @@ void main( int2 pixelPos : SV_DispatchThreadID )
 
         float scale = NRD_SG_ReJitter( sg, sg, V, 1.0, viewZ, Ze, Zw, Zn, Zs, N, Ne, Nw, Nn, Ns ).x;
 
-        diff.w *= scale;
+        diff.xyz *= scale;
 
         // ( Optional ) Unresolved
         if( !gResolve || pixelUv.x < gSeparator )
-            diff.w = NRD_SG_ExtractColor( sg ).x;
+            diff.xyz = NRD_SG_ExtractColor( sg );
 
     // Decode NORMAL mode outputs
     #else
@@ -165,19 +161,6 @@ void main( int2 pixelPos : SV_DispatchThreadID )
             spec = REBLUR_BackEnd_UnpackRadiance( spec );
         }
     #endif
-
-    if( gDenoiserType != DENOISER_RELAX )
-    {
-        // Convert REBLUR compressed distances to AO / SO
-        diff.w = REBLUR_BackEnd_UnpackOcclusion( diff.w );
-        spec.w = REBLUR_BackEnd_UnpackOcclusion( spec.w );
-    }
-    else
-    {
-        // Unsupported in RELAX
-        diff.w = 1.0 / Math::Pi( 1.0 );
-        spec.w = 1.0 / Math::Pi( 1.0 );
-    }
 
     // Material modulation ( restore material factors to recover outgoing radiance )
     float4 baseColorMetalness = gIn_BaseColor_Metalness[ pixelPos ];
@@ -213,10 +196,6 @@ void main( int2 pixelPos : SV_DispatchThreadID )
             color = diff.xyz;
         else if( gOnScreen == SHOW_DENOISED_SPECULAR )
             color = spec.xyz;
-        else if( gOnScreen == SHOW_AMBIENT_OCCLUSION )
-            color = diff.w;
-        else if( gOnScreen == SHOW_SPECULAR_OCCLUSION )
-            color = spec.w;
         else if( gOnScreen == SHOW_SHADOW )
             color = shadow;
         else if( gOnScreen == SHOW_BASE_COLOR )

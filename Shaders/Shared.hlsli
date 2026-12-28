@@ -170,23 +170,21 @@
 #define SHOW_FINAL                          0 // HDR
 #define SHOW_DENOISED_DIFFUSE               1
 #define SHOW_DENOISED_SPECULAR              2
-#define SHOW_AMBIENT_OCCLUSION              3 // LDR
-#define SHOW_SPECULAR_OCCLUSION             4
-#define SHOW_SHADOW                         5
-#define SHOW_BASE_COLOR                     6
-#define SHOW_NORMAL                         7
-#define SHOW_ROUGHNESS                      8
-#define SHOW_METALNESS                      9
-#define SHOW_MATERIAL_ID                    10
-#define SHOW_PSR_THROUGHPUT                 11
-#define SHOW_WORLD_UNITS                    12
-#define SHOW_INSTANCE_INDEX                 13
-#define SHOW_UV                             14
-#define SHOW_CURVATURE                      15
-#define SHOW_MIP_PRIMARY                    16
-#define SHOW_MIP_SPECULAR                   17
-#define SHOW_IS_DIFFUSE_IMPORTANCE          18
-#define SHOW_IS_SPECULAR_IMPORTANCE         19
+#define SHOW_SHADOW                         3 // LDR
+#define SHOW_BASE_COLOR                     4
+#define SHOW_NORMAL                         5
+#define SHOW_ROUGHNESS                      6
+#define SHOW_METALNESS                      7
+#define SHOW_MATERIAL_ID                    8
+#define SHOW_PSR_THROUGHPUT                 9
+#define SHOW_WORLD_UNITS                    10
+#define SHOW_INSTANCE_INDEX                 11
+#define SHOW_UV                             12
+#define SHOW_CURVATURE                      13
+#define SHOW_MIP_PRIMARY                    14
+#define SHOW_MIP_SPECULAR                   15
+#define SHOW_IS_DIFFUSE_IMPORTANCE          16
+#define SHOW_IS_SPECULAR_IMPORTANCE         17
 
 //===============================================================
 // STRUCTS

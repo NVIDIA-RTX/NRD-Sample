@@ -46,7 +46,7 @@ void main( uint2 pixelPos : SV_DispatchThreadID )
 
             result = debug.xyz / max( debug.w, 1.0 ); // specular mip views accumulate multiple paths
 
-            if( gOnScreen <= SHOW_DENOISED_SPECULAR )
+            if( NRD_MODE < OCCLUSION && gOnScreen <= SHOW_DENOISED_SPECULAR )
                 result = ApplyTonemap( result * gExposure );
             else if( gOnScreen != SHOW_BASE_COLOR )
                 result = Color::FromSrgb( result ); // for LDR stuff
