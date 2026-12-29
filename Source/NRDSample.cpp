@@ -4201,6 +4201,7 @@ void Sample::RenderFrame(uint32_t frameIndex) {
 
     { // Opaque denoising
         helper::Annotation annotation(NRI, commandBuffer, "Opaque denoising");
+        float rppScale = rsqrt(float(m_Settings.rpp));
 
         if (m_Settings.denoiser == DENOISER_REBLUR || m_Settings.denoiser == DENOISER_REFERENCE) {
             nrd::ReblurHitDistanceParameters hitDistanceParameters = {};
@@ -4208,6 +4209,9 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             m_ReblurSettings.hitDistanceParameters = hitDistanceParameters;
 
             nrd::ReblurSettings settings = m_ReblurSettings;
+            settings.diffusePrepassBlurRadius *= rppScale;
+            settings.specularPrepassBlurRadius *= rppScale;
+            settings.minHitDistanceWeight *= rppScale;
 #if (NRD_MODE == SH || NRD_MODE == DIRECTIONAL_OCCLUSION)
             // High quality SG resolve allows to use more relaxed normal weights
             if (m_Resolve)
@@ -4242,6 +4246,8 @@ void Sample::RenderFrame(uint32_t frameIndex) {
             Denoise(denoisers, helper::GetCountOf(denoisers), commandBuffer);
         } else if (m_Settings.denoiser == DENOISER_RELAX) {
             nrd::RelaxSettings settings = m_RelaxSettings;
+            settings.diffusePrepassBlurRadius *= rppScale;
+            settings.specularPrepassBlurRadius *= rppScale;
 #if (NRD_MODE == SH || NRD_MODE == DIRECTIONAL_OCCLUSION)
             // High quality SG resolve allows to use more relaxed normal weights
             if (m_Resolve)
