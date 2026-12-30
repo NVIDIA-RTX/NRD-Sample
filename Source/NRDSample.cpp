@@ -982,6 +982,8 @@ void Sample::PrepareFrame(uint32_t frameIndex) {
         ImGui::SetNextWindowSize(ImVec2(0.0f, 0.0f));
         ImGui::Begin(buf, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
         {
+            ImGui::PushItemWidth(25.0f * ImGui::GetFontSize()); // keep control widths independent of the auto-sized window and its scrollbar
+
             float avgFrameTime = m_Timer.GetVerySmoothedFrameTime();
             snprintf(buf, sizeof(buf), "%.1f FPS (%.2f ms) @ %up", 1000.0f / avgFrameTime, avgFrameTime, m_OutputResolution.y);
 
@@ -1622,6 +1624,7 @@ void Sample::PrepareFrame(uint32_t frameIndex) {
                 }
                 ImGui::PopID();
             }
+            ImGui::PopItemWidth();
             m_UiWidth = ImGui::GetWindowWidth();
         }
         ImGui::End();
@@ -3181,6 +3184,8 @@ void Sample::GatherInstanceData() {
                 flags |= FLAG_SKIN;
             if (material.IsTransparent())
                 flags |= FLAG_TRANSPARENT;
+            if (material.isThinGlass)
+                flags |= FLAG_THIN_GLASS;
             if (i >= staticInstanceCount) {
                 if (isForcedEmission)
                     flags |= FLAG_FORCED_EMISSION;

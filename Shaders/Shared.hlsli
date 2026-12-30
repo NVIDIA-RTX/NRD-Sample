@@ -148,6 +148,7 @@
 #define FLAG_HAIR                           0x10 // hair
 #define FLAG_LEAF                           0x20 // leaf
 #define FLAG_SKIN                           0x40 // skin
+#define FLAG_THIN_GLASS                     0x80 // thin pane without a medium transition
 
 #define GEOMETRY_ALL                        ( FLAG_NON_TRANSPARENT | FLAG_TRANSPARENT )
 

@@ -90,7 +90,7 @@ float4 Trace( uint2 pixelPos, compiletime int mode, out float4 moments )
         if( isGlass )
         {
             float NoV = abs( dot( geometryProps.N, geometryProps.V ) );
-            float F = BRDF::FresnelTerm_Dielectric( eta, NoV );
+            float F = GetGlassFresnel( geometryProps, eta, NoV );
             float rnd = Rng::Hash::GetFloat( );
 
             // Since we don't know the energy of the reflection, both reflection and transmission paths need to get coverage

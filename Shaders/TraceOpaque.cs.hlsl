@@ -170,7 +170,7 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
             }
 
             // Prefer a small biased cutoff to roulette's extra variance in denoiser inputs
-            if( PT_THROUGHPUT_THRESHOLD != 0.0 && Color::Luminance( payload.throughput ) < PT_THROUGHPUT_THRESHOLD )
+            if( Color::Luminance( payload.throughput ) <= PT_THROUGHPUT_THRESHOLD )
                 break;
 
             //=========================================================================================================================================================
@@ -263,6 +263,10 @@ TraceOpaqueResult TraceOpaque( GeometryProps geometryProps, MaterialProps materi
 
             // Accumulate path length for NRD ( see "README/NOISY INPUTS" )
             payload.accumulatedHitDist += ApplyThinLensEquation( geometryProps.hitT, payload.accumulatedCurvature );
+
+            // A full cache hit leaves no throughput for the next bounce
+            if( Lcached.w == 1.0 )
+                break;
 
             // Wide lobes and low-value tails act as additional curvature
             float importance = saturate( Color::Luminance( L ) / ( Color::Luminance( payload.radiance ) + 1e-6 ) );

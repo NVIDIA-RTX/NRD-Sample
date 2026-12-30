@@ -114,6 +114,14 @@ float2 GetGlassMotion( GlassMotion glassMotion, float virtualDistance, GeometryP
     return motion;
 }
 
+// Reduce guide influence and weighted distance before tracing the other path
+float2 GetGlassGuide( GlassMotion glassMotion, float virtualDistance )
+{
+    float virtualWeight = glassMotion.reflectionWeight * ( 1.0 - glassMotion.surfaceWeight );
+
+    return float2( virtualWeight + glassMotion.surfaceWeight, virtualDistance * virtualWeight + glassMotion.weightedSurfaceDistance );
+}
+
 // Keep the smaller parallel-edge contrast in each direction to reject isolated path noise
 float GetQuadDetail( float luminance )
 {
@@ -244,6 +252,7 @@ void main( int2 pixelPos : SV_DispatchThreadID )
         reflectionMv.z = Color::Luminance( reflection.xyz ) + 1e-15;
         reflectionMv.xy = GetGlassMotion( reflectionMotion, reflection.w, geometryPropsT, motion.xy );
         reflectionMv.xy *= reflectionMv.z;
+        float2 reflectionGuide = GetGlassGuide( reflectionMotion, reflection.w );
 
         desc.isReflection = false;
         GlassMotion transmissionMotion;
@@ -251,6 +260,7 @@ void main( int2 pixelPos : SV_DispatchThreadID )
         transmissionMv.z = Color::Luminance( transmission.xyz ) + 1e-15;
         transmissionMv.xy = GetGlassMotion( transmissionMotion, transmission.w, geometryPropsT, motion.xy );
         transmissionMv.xy *= transmissionMv.z;
+        float2 transmissionGuide = GetGlassGuide( transmissionMotion, transmission.w );
 
         Lsum *= reflection.xyz + transmission.xyz;
 
@@ -266,20 +276,14 @@ void main( int2 pixelPos : SV_DispatchThreadID )
             // Use primary glass Fresnel to keep reflected lighting out of the guide weights
             float eta = BRDF::IOR::Air / BRDF::IOR::Glass;
             float NoV = saturate( abs( dot( desc.geometryProps.N, desc.geometryProps.V ) ) );
-            float F = BRDF::FresnelTerm_Dielectric( eta, NoV );
+            float F = GetGlassFresnel( desc.geometryProps, eta, NoV );
             float2 pathWeight = float2( F, 1.0 - F );
 
-            float2 reflectionWeight = float2( reflectionMotion.reflectionWeight, transmissionMotion.reflectionWeight );
-            float2 surfaceWeight = float2( reflectionMotion.surfaceWeight, transmissionMotion.surfaceWeight );
-            float2 weightedSurfaceDist = float2( reflectionMotion.weightedSurfaceDistance, transmissionMotion.weightedSurfaceDistance );
+            float2 glassInfluence = float2( reflectionGuide.x, transmissionGuide.x );
 
-            float2 virtualWeight = reflectionWeight * ( 1.0 - surfaceWeight );
-            float2 glassInfluence = virtualWeight + surfaceWeight;
-
-            // The surface distance is already weighted during glass tracing
-            float2 virtualDist = float2( reflection.w, transmission.w );
+            // Each path has already combined its virtual and surface distance contributions
             float hitDistBackground = gInOut_SpecHitDistance[ pixelPos ];
-            float2 hitDist = hitDistBackground * ( 1.0 - glassInfluence ) + virtualDist * virtualWeight + weightedSurfaceDist;
+            float2 hitDist = hitDistBackground * ( 1.0 - glassInfluence ) + float2( reflectionGuide.y, transmissionGuide.y );
             float glassHitDist = hitDist.x * pathWeight.x + hitDist.y * pathWeight.y;
 
             // Reflection and surface motion use the glass primary guides; refraction retains the background

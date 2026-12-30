@@ -809,10 +809,20 @@ GeometryProps CastRay( float3 origin, float3 direction, float Tmin, float Tmax, 
     return props;
 }
 
+float GetGlassFresnel( GeometryProps geometryProps, float eta, float NoV )
+{
+    float F = BRDF::FresnelTerm_Dielectric( eta, NoV );
+
+    // Account for both interfaces and internal reflections of a thin pane
+    return geometryProps.Has( FLAG_THIN_GLASS ) ? 2.0 * F / ( 1.0 + F ) : F;
+}
+
 float GetDeltaEventRay( GeometryProps geometryProps, bool isReflection, float eta, out float3 Xoffset, out float3 ray )
 {
     if( isReflection )
         ray = reflect( -geometryProps.V, geometryProps.N );
+    else if( geometryProps.Has( FLAG_THIN_GLASS ) )
+        ray = -geometryProps.V;
     else
     {
         float3 I = -geometryProps.V;
@@ -865,7 +875,7 @@ bool TraceGlass( inout GeometryProps geometryProps, inout TracePayload payload, 
 
         // Split the primary event, sample later events with Fresnel
         float NoV = abs( dot( geometryProps.N, geometryProps.V ) );
-        float F = BRDF::FresnelTerm_Dielectric( payload.eta, NoV );
+        float F = GetGlassFresnel( geometryProps, payload.eta, NoV );
 
         if( isDirectTracing && bounce == 1 )
             payload.throughput *= isReflection ? F : 1.0 - F;
@@ -925,7 +935,7 @@ bool TraceGlass( inout GeometryProps geometryProps, inout TracePayload payload, 
                 pathWeight *= isReflection ? F : 1.0 - F;
 
             // Update curvature along the sampled path
-            if( isReflection )
+            if( isReflection || geometryProps.Has( FLAG_THIN_GLASS ) )
                 entryCurvature = -1.0;
             else
             {
